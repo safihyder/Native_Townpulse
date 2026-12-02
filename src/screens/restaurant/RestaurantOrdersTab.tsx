@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useToast } from '../../context/ToastContext';
 
 type Props = {
@@ -10,7 +10,11 @@ type Props = {
 
 export function RestaurantOrdersTab({ activeOrders, setActiveOrders, apiFetch }: Props) {
   const { showToast } = useToast();
+  const [loadingAction, setLoadingAction] = useState<string | null>(null);
+
   const handleOrderAction = async (orderId: string, action: string) => {
+    if (loadingAction) return;
+    setLoadingAction(`${orderId}:${action}`);
     try {
       await apiFetch(`/api/orders/${orderId}/restaurant-status`, {
         method: 'PATCH',
@@ -19,8 +23,16 @@ export function RestaurantOrdersTab({ activeOrders, setActiveOrders, apiFetch }:
       });
       const json = await apiFetch('/api/orders/restaurant/active');
       setActiveOrders(json.orders || []);
-    } catch (err: any) { showToast({ type: 'error', title: 'Error', body: err.message }); }
+    } catch (err: any) {
+      showToast({ type: 'error', title: 'Error', body: err.message });
+    } finally {
+      setLoadingAction(null);
+    }
   };
+
+  const isActionLoading = (orderId: string, action: string) => loadingAction === `${orderId}:${action}`;
+  const isOrderBusy = (orderId: string) => loadingAction?.startsWith(`${orderId}:`);
+  const isAnyLoading = !!loadingAction;
 
   return (
     <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
@@ -69,23 +81,78 @@ export function RestaurantOrdersTab({ activeOrders, setActiveOrders, apiFetch }:
               <View style={styles.orderBtns}>
                 {order.status === 'PLACED' && (
                   <>
-                    <Pressable style={[styles.actionBtn, { backgroundColor: '#ECFDF5' }]} onPress={() => handleOrderAction(order.orderId, 'accept')}>
-                      <Text style={[styles.actionBtnText, { color: '#15803D' }]}>Accept</Text>
-                    </Pressable>
-                    <Pressable style={[styles.actionBtn, { backgroundColor: '#FEF2F2' }]} onPress={() => handleOrderAction(order.orderId, 'reject')}>
-                      <Text style={[styles.actionBtnText, { color: '#EF4444' }]}>Reject</Text>
-                    </Pressable>
+                    <TouchableOpacity
+                      style={[
+                        styles.actionBtn,
+                        { backgroundColor: '#ECFDF5' },
+                        isOrderBusy(order.orderId) && !isActionLoading(order.orderId, 'accept') && { opacity: 0.5 },
+                      ]}
+                      onPress={() => handleOrderAction(order.orderId, 'accept')}
+                      disabled={isAnyLoading}
+                      activeOpacity={0.7}
+                    >
+                      {isActionLoading(order.orderId, 'accept') ? (
+                        <ActivityIndicator size="small" color="#15803D" />
+                      ) : (
+                        <Text style={[styles.actionBtnText, { color: '#15803D' }]}>Accept</Text>
+                      )}
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={[
+                        styles.actionBtn,
+                        { backgroundColor: '#FEF2F2' },
+                        isOrderBusy(order.orderId) && !isActionLoading(order.orderId, 'reject') && { opacity: 0.5 },
+                      ]}
+                      onPress={() => handleOrderAction(order.orderId, 'reject')}
+                      disabled={isAnyLoading}
+                      activeOpacity={0.7}
+                    >
+                      {isActionLoading(order.orderId, 'reject') ? (
+                        <ActivityIndicator size="small" color="#EF4444" />
+                      ) : (
+                        <Text style={[styles.actionBtnText, { color: '#EF4444' }]}>Reject</Text>
+                      )}
+                    </TouchableOpacity>
                   </>
                 )}
+
                 {order.status === 'CONFIRMED' && (
-                  <Pressable style={[styles.actionBtn, { backgroundColor: '#EFF6FF' }]} onPress={() => handleOrderAction(order.orderId, 'preparing')}>
-                    <Text style={[styles.actionBtnText, { color: '#2563EB' }]}>Start Preparing</Text>
-                  </Pressable>
+                  <TouchableOpacity
+                    style={[
+                      styles.actionBtn,
+                      { backgroundColor: '#EFF6FF' },
+                      isOrderBusy(order.orderId) && !isActionLoading(order.orderId, 'preparing') && { opacity: 0.5 },
+                    ]}
+                    onPress={() => handleOrderAction(order.orderId, 'preparing')}
+                    disabled={isAnyLoading}
+                    activeOpacity={0.7}
+                  >
+                    {isActionLoading(order.orderId, 'preparing') ? (
+                      <ActivityIndicator size="small" color="#2563EB" />
+                    ) : (
+                      <Text style={[styles.actionBtnText, { color: '#2563EB' }]}>Start Preparing</Text>
+                    )}
+                  </TouchableOpacity>
                 )}
+
                 {order.status === 'PREPARING' && (
-                  <Pressable style={[styles.actionBtn, { backgroundColor: '#FFF7ED' }]} onPress={() => handleOrderAction(order.orderId, 'ready')}>
-                    <Text style={[styles.actionBtnText, { color: '#F5A623' }]}>Mark Ready for Pickup</Text>
-                  </Pressable>
+                  <TouchableOpacity
+                    style={[
+                      styles.actionBtn,
+                      { backgroundColor: '#FFF7ED' },
+                      isOrderBusy(order.orderId) && !isActionLoading(order.orderId, 'ready') && { opacity: 0.5 },
+                    ]}
+                    onPress={() => handleOrderAction(order.orderId, 'ready')}
+                    disabled={isAnyLoading}
+                    activeOpacity={0.7}
+                  >
+                    {isActionLoading(order.orderId, 'ready') ? (
+                      <ActivityIndicator size="small" color="#F5A623" />
+                    ) : (
+                      <Text style={[styles.actionBtnText, { color: '#F5A623' }]}>Mark Ready for Pickup</Text>
+                    )}
+                  </TouchableOpacity>
                 )}
               </View>
             </View>
@@ -185,6 +252,6 @@ const styles = StyleSheet.create({
   orderTotal: { color: '#1C2434', fontSize: 15, fontWeight: '800', marginTop: 6 },
   customerInfo: { color: '#9CA3AF', fontSize: 12, marginTop: 4 },
   orderBtns: { flexDirection: 'row', gap: 8, marginTop: 12 },
-  actionBtn: { flex: 1, paddingVertical: 12, borderRadius: 12, alignItems: 'center' },
+  actionBtn: { flex: 1, paddingVertical: 12, borderRadius: 12, alignItems: 'center', justifyContent: 'center', minHeight: 44 },
   actionBtnText: { fontSize: 13, fontWeight: '800' },
 });

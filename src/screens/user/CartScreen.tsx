@@ -21,7 +21,8 @@ import { LocationSelectorModal } from './LocationSelectorModal';
 import { useToast } from '../../context/ToastContext';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { PressableScale } from '../../components/PressableScale';
-import { showMissingApiWarning, MISSING_APIS } from '../../utils/missingApiWarning';
+import { PaymentFailedModal } from '../../components/PaymentFailedModal';
+import { verifyPayment, cancelUnpaidOrder } from '../../services/userApi';
 
 interface Props {
   idToken: string;
@@ -93,49 +94,95 @@ export default function CartScreen({ idToken, user, onBack, onOrderPlaced, fulfi
   const [applyingCode, setApplyingCode]   = useState<string | null>(null);
   const [locModalVisible, setLocModalVisible] = useState(false);
   const [clearConfirmVisible, setClearConfirmVisible] = useState(false);
+  const [showPaymentFailedModal, setShowPaymentFailedModal] = useState(false);
 
   const [taxRate, setTaxRate]             = useState(0); // Fetched from backend
   const [deliveryFee, setDeliveryFee]     = useState(0); // Fetched from backend
+  const [serviceabilityError, setServiceabilityError] = useState<string | null>(null);
+
+  const deliveryLat = cart.deliveryAddress?.coordinates?.lat ?? cart.deliveryAddress?.lat;
+  const deliveryLng = cart.deliveryAddress?.coordinates?.lng ?? cart.deliveryAddress?.lng;
 
   // Load coupons & reset applied if restaurant changes
   useEffect(() => {
     setApplied(null);
     if (cart.restaurantId) {
       fetchCoupons(idToken, cart.restaurantId).then(setCoupons);
-      
-      // Fetch tax rate from checkout preview
+    }
+  }, [cart.restaurantId, idToken]);
+
+  // Refresh delivery fee, taxes & serviceability when restaurant, address, items, or fulfillment changes
+  useEffect(() => {
+    if (!cart.restaurantId) return;
+    let cancelled = false;
+    setServiceabilityError(null);
+
+    const hasCoords = deliveryLat != null && deliveryLng != null;
+    const coordQs = hasCoords
+      ? `?lat=${encodeURIComponent(String(deliveryLat))}&lng=${encodeURIComponent(String(deliveryLng))}`
+      : '';
+
+    // Fetch restaurant delivery fee & location serviceability
+    fetch(`${appConfig.apiBaseUrl}/api/restaurants/${cart.restaurantId}${coordQs}`, {
+      headers: { Authorization: `Bearer ${idToken}` }
+    })
+      .then(res => res.json())
+      .then(json => {
+        if (cancelled) return;
+        const doc = json?.data ?? json;
+        if (doc?.deliveryFee !== undefined) {
+          setDeliveryFee(doc.deliveryFee);
+        }
+        if (fulfillmentType === 'DELIVERY' && doc?.isServiceable === false) {
+          setServiceabilityError(
+            doc.serviceableMessage || 'This restaurant does not deliver to your selected address.'
+          );
+        }
+      })
+      .catch(err => console.warn('Failed to fetch restaurant info', err));
+
+    // Fetch tax rate & backend geofence validation from checkout preview
+    if (cart.items.length > 0) {
       fetch(`${appConfig.apiBaseUrl}/api/orders/checkout-preview`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
         body: JSON.stringify({
           restaurantId: cart.restaurantId,
           items: cart.items.map(i => ({ itemId: i.itemId, name: i.name, quantity: i.quantity, addons: i.addons || [] })),
-          fulfillment: { deliveryFee: deliveryFee, platformFee: 0 },
+          fulfillment: {
+            type: fulfillmentType,
+            ...(hasCoords
+              ? { address: { coordinates: { lat: Number(deliveryLat), lng: Number(deliveryLng) } } }
+              : {}),
+            deliveryFee: deliveryFee,
+            platformFee: 0,
+          },
         }),
       })
-      .then(res => res.json())
-      .then(json => {
-        if (json.success && json.data && json.data.pricing && json.data.pricing.taxTotal !== undefined) {
-          const fetchedTaxTotal = json.data.pricing.taxTotal;
-          const currentSubtotal = cart.items.reduce((acc, i) => acc + (i.price + (i.addonTotal || 0)) * i.quantity, 0);
-          setTaxRate(currentSubtotal > 0 ? fetchedTaxTotal / currentSubtotal : 0);
-        }
-      })
-      .catch(err => console.warn('Failed to fetch checkout preview', err));
-
-      // Fetch restaurant delivery fee
-      fetch(`${appConfig.apiBaseUrl}/api/restaurants/${cart.restaurantId}`, {
-        headers: { Authorization: `Bearer ${idToken}` }
-      })
-      .then(res => res.json())
-      .then(json => {
-        if (json.success && json.data && json.data.deliveryFee !== undefined) {
-          setDeliveryFee(json.data.deliveryFee);
-        }
-      })
-      .catch(err => console.warn('Failed to fetch restaurant info', err));
+        .then(async res => ({ ok: res.ok, json: await res.json().catch(() => ({})) }))
+        .then(({ ok, json }) => {
+          if (cancelled) return;
+          if (!ok || json?.success === false) {
+            if (fulfillmentType === 'DELIVERY') {
+              setServiceabilityError(
+                json?.error || json?.message || 'Your delivery address is outside this restaurant\'s serviceable area.'
+              );
+            }
+            return;
+          }
+          if (json?.data?.pricing?.taxTotal !== undefined) {
+            const fetchedTaxTotal = json.data.pricing.taxTotal;
+            const currentSubtotal = cart.items.reduce((acc, i) => acc + (i.price + (i.addonTotal || 0)) * i.quantity, 0);
+            setTaxRate(currentSubtotal > 0 ? fetchedTaxTotal / currentSubtotal : 0);
+          }
+        })
+        .catch(err => console.warn('Failed to fetch checkout preview', err));
     }
-  }, [cart.restaurantId, idToken]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [cart.restaurantId, cart.items, fulfillmentType, deliveryLat, deliveryLng, idToken]);
 
   // Pricing
   const tax      = Math.round(subtotal * taxRate);
@@ -164,6 +211,11 @@ export default function CartScreen({ idToken, user, onBack, onOrderPlaced, fulfi
 
     if (fulfillmentType === 'DELIVERY' && (!cart.deliveryAddress || (!cart.deliveryAddress.coordinates && !cart.deliveryAddress.lat))) {
       showToast({ type: 'warning', title: 'Address Required', body: 'Please go back to the Home screen and select your delivery location at the very top before placing an order.' });
+      return;
+    }
+
+    if (fulfillmentType === 'DELIVERY' && serviceabilityError) {
+      showToast({ type: 'error', title: 'Delivery Unavailable', body: serviceabilityError });
       return;
     }
 
@@ -235,32 +287,78 @@ export default function CartScreen({ idToken, user, onBack, onOrderPlaced, fulfi
           if (!rzRes.ok || !rzJson.success) throw new Error(rzJson.message || 'Failed to initialize payment');
 
           const RazorpayCheckout = require('react-native-razorpay').default;
+          // Razorpay requires a 10-digit phone without +91 prefix
+          const cleanContact = (user?.phone || '9999999999').replace(/[^0-9]/g, '').slice(-10);
+          const cleanEmail = (user?.email && user.email.includes('@')) ? user.email.trim() : 'customer@townpulse.com';
+
           const options = {
-            description: 'Food Order',
-            image: 'https://i.imgur.com/3g7nmJC.png',
-            currency: rzJson.currency,
-            key: rzJson.razorpayKey,
-            amount: rzJson.amount,
-            name: 'TownPulse',
+            description: `Order #${newOrder.orderId}`,
+            currency: rzJson.currency || 'INR',
+            key: rzJson.razorpayKey || appConfig.razorpayKeyId,
+            amount: Math.round(Number(rzJson.amount || total * 100)),
+            name: appConfig.brandName || 'TownPulse',
             order_id: rzJson.razorpayOrderId,
-            prefill: { email: user?.email || 'user@example.com', contact: user?.phone || '9999999999', name: user?.name || 'User' },
-            theme: { color: '#B71C1C' }
+            prefill: {
+              email: cleanEmail,
+              contact: cleanContact,
+              name: user?.name || 'Customer',
+            },
+            theme: { color: '#F5A623' }
           };
 
-          const data = await RazorpayCheckout.open(options);
+          const openCheckout = (opts: any): Promise<any> => {
+            return new Promise((resolve, reject) => {
+              let settled = false;
+              // 5-minute safety timeout so user has time to authorize UPI in external app,
+              // but if the native bridge fails to start, it rejects instead of hanging forever
+              const timer = setTimeout(() => {
+                if (!settled) {
+                  settled = true;
+                  reject(new Error('Payment session timed out. Please try again.'));
+                }
+              }, 300000);
 
-          // ⚠️ POST /api/payments/verify-payment is NOT in the pushed backend
-          await showMissingApiWarning(MISSING_APIS.VERIFY_PAYMENT).catch(() => {});
+              RazorpayCheckout.open(opts)
+                .then((data: any) => {
+                  if (!settled) {
+                    settled = true;
+                    clearTimeout(timer);
+                    resolve(data);
+                  }
+                })
+                .catch((error: any) => {
+                  if (!settled) {
+                    settled = true;
+                    clearTimeout(timer);
+                    reject(error);
+                  }
+                });
+            });
+          };
+
+          const data = await openCheckout(options);
+
+          // Verify payment signature with backend
+          const targetOrderId = newOrder?._id || newOrder?.orderId;
+          await verifyPayment(idToken, targetOrderId, {
+            razorpay_payment_id: data.razorpay_payment_id,
+            razorpay_order_id: data.razorpay_order_id,
+            razorpay_signature: data.razorpay_signature,
+          });
 
           orderConfirmedMessage = `Order #${newOrder?.orderId ?? 'confirmed'} placed.\nPayment: Online Successful`;
         } catch (err: any) {
           try {
-            // ⚠️ POST /api/orders/:id/cancel-payment is NOT in the pushed backend
-            console.warn('[CartScreen] cancel-payment endpoint not available in pushed backend');
+            const targetOrderId = newOrder?._id || newOrder?.orderId;
+            if (targetOrderId) {
+              await cancelUnpaidOrder(idToken, targetOrderId);
+            }
           } catch (cancelErr) {
             console.warn('Failed to cancel unpaid order:', cancelErr);
           }
-          throw new Error('Payment cancelled or failed. Please try again.');
+
+          setShowPaymentFailedModal(true);
+          return;
         }
       }
 
@@ -442,26 +540,31 @@ export default function CartScreen({ idToken, user, onBack, onOrderPlaced, fulfi
 
         {/* Footer */}
         <View style={cs.footer}>
+          {fulfillmentType === 'DELIVERY' && serviceabilityError && (
+            <View style={cs.serviceErrorBox}>
+              <Text style={cs.serviceErrorText}>{serviceabilityError}</Text>
+            </View>
+          )}
           {/* Payment Pills */}
           <View style={cs.paymentPills}>
             <TouchableOpacity
               style={[cs.payPill, payment === 'CASH' && cs.payPillActive]}
               onPress={() => setPayment('CASH')}
             >
-              <Text style={[cs.payPillText, payment === 'CASH' && cs.payPillTextActive]}>💵 Cash</Text>
+              <Text style={[cs.payPillText, payment === 'CASH' && cs.payPillTextActive]}>💵 COD</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={[cs.payPill, payment === 'ONLINE' && cs.payPillActive]}
               onPress={() => setPayment('ONLINE')}
             >
-              <Text style={[cs.payPillText, payment === 'ONLINE' && cs.payPillTextActive]}>💳 UPI</Text>
+              <Text style={[cs.payPillText, payment === 'ONLINE' && cs.payPillTextActive]}>💳 Online</Text>
             </TouchableOpacity>
           </View>
 
           <PressableScale
-            style={[cs.orderBtn, loading && { backgroundColor: '#E8D88A' }]}
+            style={[cs.orderBtn, (loading || (fulfillmentType === 'DELIVERY' && !!serviceabilityError)) && { backgroundColor: '#E8D88A', opacity: 0.7 }]}
             onPress={handlePlaceOrder}
-            disabled={loading}
+            disabled={loading || (fulfillmentType === 'DELIVERY' && !!serviceabilityError)}
           >
             {loading ? <ActivityIndicator color="#111" /> : <Text style={cs.orderBtnText}>Order  •  ₹{total}</Text>}
           </PressableScale>
@@ -487,6 +590,15 @@ export default function CartScreen({ idToken, user, onBack, onOrderPlaced, fulfi
         destructive
         onConfirm={() => { clearCart(); setClearConfirmVisible(false); }}
         onCancel={() => setClearConfirmVisible(false)}
+      />
+
+      <PaymentFailedModal
+        visible={showPaymentFailedModal}
+        onRetry={() => setShowPaymentFailedModal(false)}
+        onCloseAndLeaveCart={() => {
+          setShowPaymentFailedModal(false);
+          onBack();
+        }}
       />
     </View>
   );
@@ -597,6 +709,21 @@ const cs = StyleSheet.create({
     position: 'absolute', bottom: 0, left: 0, right: 0,
     backgroundColor: '#FFF', paddingHorizontal: 16, paddingBottom: 24, paddingTop: 10,
     borderTopWidth: 1, borderTopColor: '#F3F4F6',
+  },
+  serviceErrorBox: {
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginBottom: 10,
+  },
+  serviceErrorText: {
+    color: '#B91C1C',
+    fontSize: 12,
+    fontWeight: '600',
+    lineHeight: 16,
   },
   paymentPills: { flexDirection: 'row', gap: 12, marginBottom: 16 },
   payPill: {

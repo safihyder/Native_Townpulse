@@ -1,8 +1,10 @@
 /**
  * OrderTrackingScreen.tsx — OTP display + Live delivery map via WebSocket
  */
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
+  Alert,
   Animated,
   ScrollView,
   StatusBar,
@@ -15,6 +17,8 @@ import {
 } from 'react-native';
 import LeafletMap from '../../components/LeafletMap';
 import { appConfig } from '../../config/appConfig';
+import { cancelOrder } from '../../services/userApi';
+import { useToast } from '../../context/ToastContext';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 interface OrderDoc {
@@ -67,7 +71,9 @@ import { decodePolyline } from '../../utils/polyline';
 
 // ── Main Component ─────────────────────────────────────────────────────────────
 export default function OrderTrackingScreen({ order: initialOrder, idToken, onBack }: Props) {
+  const { showToast } = useToast();
   const [order, setOrder] = useState(initialOrder);
+  const [cancelling, setCancelling] = useState(false);
   const [partnerLoc, setPartnerLoc] = useState<{ lat: number; lng: number } | null>(
     initialOrder.delivery?.tracking?.lastKnownLocation ?? null
   );
@@ -76,8 +82,36 @@ export default function OrderTrackingScreen({ order: initialOrder, idToken, onBa
   );
 
   const isActive = !['DELIVERED', 'CANCELLED'].includes(order.status);
-  const pickup = order.fulfillment?.pickup?.coordinates;
-  const customer = order.fulfillment?.address?.coordinates;
+
+  const normalizeCoord = (c: any): { lat: number; lng: number } | null => {
+    if (!c) return null;
+    const lat = c.lat ?? c.latitude;
+    const lng = c.lng ?? c.longitude;
+    if (typeof lat === 'number' && typeof lng === 'number' && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180 && (lat !== 0 || lng !== 0)) {
+      return { lat, lng };
+    }
+    return null;
+  };
+
+  const pickup = normalizeCoord(order.fulfillment?.pickup?.coordinates);
+  const customer = normalizeCoord(order.fulfillment?.address?.coordinates);
+  const partnerNormalized = normalizeCoord(partnerLoc);
+
+  const polylinePoints = useMemo(() => {
+    const polyStr = order.delivery?.routePreview?.polyline;
+    if (polyStr && !polyStr.includes('fallback')) {
+      const pts = decodePolyline(polyStr);
+      if (pts.length > 1) return pts;
+    }
+    if (pickup && customer) {
+      const origin = partnerNormalized ?? pickup;
+      return [
+        { latitude: origin.lat, longitude: origin.lng },
+        { latitude: customer.lat, longitude: customer.lng },
+      ];
+    }
+    return [];
+  }, [order.delivery?.routePreview?.polyline, pickup, customer, partnerNormalized]);
 
   const currentStep = getStepProgress(order.status);
 
@@ -87,6 +121,46 @@ export default function OrderTrackingScreen({ order: initialOrder, idToken, onBa
     const d = new Date();
     d.setMinutes(d.getMinutes() + eta);
     return `${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`;
+  };
+
+  const handleCancelOrder = () => {
+    Alert.alert(
+      'Cancel Order',
+      'Are you sure you want to cancel this order? This can only be done before the restaurant accepts your order.',
+      [
+        { text: 'Keep Order', style: 'cancel' },
+        {
+          text: 'Cancel Order',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              setCancelling(true);
+              const targetId = order._id || order.orderId;
+              const res = await cancelOrder(idToken, targetId, 'Customer cancelled before acceptance');
+              if (res?.success) {
+                showToast({
+                  type: 'success',
+                  title: 'Order Cancelled',
+                  body: res.message || 'Your order has been cancelled successfully.',
+                });
+                setOrder((prev: any) => ({ ...prev, status: 'CANCELLED' }));
+              } else {
+                throw new Error(res?.message || 'Failed to cancel order');
+              }
+            } catch (err: any) {
+              showToast({
+                type: 'error',
+                title: 'Cannot Cancel Order',
+                body: err.message || 'Restaurant may have already accepted the order.',
+              });
+              refreshOrder();
+            } finally {
+              setCancelling(false);
+            }
+          },
+        },
+      ]
+    );
   };
 
   // ── Fetch fresh order data ─────────────────────────────────────────────────
@@ -200,13 +274,13 @@ export default function OrderTrackingScreen({ order: initialOrder, idToken, onBa
         {order.fulfillment?.type === 'DELIVERY' ? (
           <View style={st.mapWrap}>
             <LeafletMap
-              partnerCoords={partnerLoc ? { latitude: partnerLoc.lat, longitude: partnerLoc.lng } : null}
+              partnerCoords={partnerNormalized ? { latitude: partnerNormalized.lat, longitude: partnerNormalized.lng } : null}
               pickupCoords={pickup}
               dropoffCoords={customer}
-              routeOrigin={partnerLoc ?? pickup}
+              routeOrigin={partnerNormalized ?? pickup}
               routeDestination={customer}
-              polylinePoints={order.delivery?.routePreview?.polyline ? decodePolyline(order.delivery.routePreview.polyline) : []}
-              bottomPadding={50}
+              polylinePoints={polylinePoints}
+              bottomPadding={300}
             />
 
             {!partnerLoc && isActive && !order.delivery?.routePreview?.polyline && (
@@ -343,6 +417,27 @@ export default function OrderTrackingScreen({ order: initialOrder, idToken, onBa
               </View>
             ))}
           </View>
+
+          {/* Cancel Order Section - ONLY visible when status is PLACED */}
+          {order.status === 'PLACED' && (
+            <View style={st.cancelSection}>
+              <TouchableOpacity
+                style={st.cancelBtn}
+                onPress={handleCancelOrder}
+                disabled={cancelling}
+                activeOpacity={0.8}
+              >
+                {cancelling ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text style={st.cancelBtnText}>Cancel Order</Text>
+                )}
+              </TouchableOpacity>
+              <Text style={st.cancelHintText}>
+                You can cancel your order directly until the restaurant accepts it.
+              </Text>
+            </View>
+          )}
 
         </View>
       </ScrollView>
@@ -518,4 +613,38 @@ const st = StyleSheet.create({
   itemVariant: { fontSize: 12, color: '#6B7280' },
   itemPrice: { fontSize: 15, fontWeight: '800', color: '#111' },
 
+  // Cancel Order
+  cancelSection: {
+    marginTop: 24,
+    paddingTop: 16,
+    borderTopWidth: 1,
+    borderTopColor: '#F3F4F6',
+    alignItems: 'center',
+  },
+  cancelBtn: {
+    backgroundColor: '#EF4444',
+    paddingVertical: 14,
+    paddingHorizontal: 28,
+    borderRadius: 14,
+    width: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: '#EF4444',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
+    elevation: 3,
+  },
+  cancelBtnText: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '700',
+    letterSpacing: 0.3,
+  },
+  cancelHintText: {
+    color: '#9CA3AF',
+    fontSize: 12,
+    marginTop: 8,
+    textAlign: 'center',
+  },
 });

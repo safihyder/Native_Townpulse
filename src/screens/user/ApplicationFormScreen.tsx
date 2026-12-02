@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -8,9 +10,13 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { launchImageLibrary, type Asset } from 'react-native-image-picker';
+import ReactNativeBlobUtil from 'react-native-blob-util';
 import { appConfig } from '../../config/appConfig';
 import { useToast } from '../../context/ToastContext';
 import { PressableScale } from '../../components/PressableScale';
+import { getCurrentPosition, requestLocationPermission } from '../../services/locationService';
+import { MapAddressPickerModal } from './MapAddressPickerModal';
 
 type Props = {
   idToken: string;
@@ -18,6 +24,8 @@ type Props = {
 };
 
 type AppType = 'restaurant' | 'delivery' | null;
+
+type PickedFile = { uri: string; fileName: string; type: string };
 
 export default function ApplicationFormScreen({ idToken, onBack }: Props) {
   const { showToast } = useToast();
@@ -37,16 +45,34 @@ export default function ApplicationFormScreen({ idToken, onBack }: Props) {
   const [rState, setRState] = useState('');
   const [rZip, setRZip] = useState('');
   const [rDesc, setRDesc] = useState('');
+  const [rFssai, setRFssai] = useState('');
+  const [rFssaiCert, setRFssaiCert] = useState<PickedFile | null>(null);
+  const [rGstin, setRGstin] = useState('');
+  const [rGstCert, setRGstCert] = useState<PickedFile | null>(null);
+  const [rLat, setRLat] = useState<number | null>(null);
+  const [rLng, setRLng] = useState<number | null>(null);
+  const [fetchingLocation, setFetchingLocation] = useState(false);
+  const [showMapPicker, setShowMapPicker] = useState(false);
 
   // Delivery Form State
   const [dVehicle, setDVehicle] = useState<'BIKE' | 'BICYCLE' | 'CAR' | 'SCOOTER'>('BIKE');
   const [dVehicleNum, setDVehicleNum] = useState('');
   const [dLicense, setDLicense] = useState('');
-  const [dCnic, setDCnic] = useState('');
+  const [dAadhaar, setDAadhaar] = useState('');
+  const [dPhoto, setDPhoto] = useState<PickedFile | null>(null);
+  const [dAadhaarFront, setDAadhaarFront] = useState<PickedFile | null>(null);
+  const [dAadhaarBack, setDAadhaarBack] = useState<PickedFile | null>(null);
+  const [dLicenseDoc, setDLicenseDoc] = useState<PickedFile | null>(null);
 
   useEffect(() => {
     fetchExistingApps();
   }, []);
+
+  useEffect(() => {
+    if (appType === 'restaurant' && rLat === null) {
+      fetchMyLocation(true);
+    }
+  }, [appType]);
 
   const fetchExistingApps = async () => {
     try {
@@ -62,52 +88,228 @@ export default function ApplicationFormScreen({ idToken, onBack }: Props) {
     }
   };
 
+  const pickImage = async (): Promise<PickedFile | null> => {
+    try {
+      const result = await launchImageLibrary({
+        mediaType: 'photo',
+        quality: 0.7,
+        maxWidth: 1200,
+        maxHeight: 1200,
+      });
+      if (result.didCancel || !result.assets?.length) return null;
+      const asset = result.assets[0];
+      if (!asset.uri) return null;
+      return {
+        uri: asset.uri,
+        fileName: asset.fileName || `img_${Date.now()}.jpg`,
+        type: asset.type || 'image/jpeg',
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  const handlePickPhoto = async (setter: (f: PickedFile | null) => void) => {
+    const file = await pickImage();
+    if (file) setter(file);
+  };
+
+  const fetchMyLocation = async (silent = false) => {
+    try {
+      setFetchingLocation(true);
+      const granted = await requestLocationPermission();
+      if (!granted) {
+        if (!silent) {
+          showToast({ type: 'error', title: 'Permission Denied', body: 'Location permission is required to detect restaurant coordinates' });
+        }
+        return;
+      }
+      const coords = await getCurrentPosition();
+      setRLat(coords.latitude);
+      setRLng(coords.longitude);
+
+      // Best-effort reverse geocoding to prefill address fields
+      try {
+        const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${coords.latitude}&lon=${coords.longitude}&zoom=18&addressdetails=1&accept-language=en`;
+        const res = await fetch(url, { headers: { 'User-Agent': 'TownPulseApp/1.0' } });
+        const data = await res.json();
+        if (data?.address) {
+          const a = data.address;
+          const streetVal = [a.road, a.suburb, a.neighbourhood].filter(Boolean).join(', ');
+          if (streetVal && !rStreet) setRStreet(streetVal);
+          const cityVal = a.city || a.town || a.village || a.county || '';
+          if (cityVal && !rCity) setRCity(cityVal);
+          if (a.state && !rState) setRState(a.state);
+          if (a.postcode && !rZip) setRZip(a.postcode.replace(/\D/g, '').slice(0, 6));
+        }
+      } catch {}
+
+      if (!silent) {
+        showToast({ type: 'success', title: 'Location Detected', body: `${coords.latitude.toFixed(5)}, ${coords.longitude.toFixed(5)}` });
+      }
+    } catch (err: any) {
+      if (!silent) {
+        showToast({ type: 'error', title: 'Location Error', body: err.message || 'Could not fetch location' });
+      }
+    } finally {
+      setFetchingLocation(false);
+    }
+  };
+
   const handleSubmit = async () => {
     if (appType === 'restaurant') {
-      if (!rName || !rEmail || !rPhone || !rCuisine || !rStreet || !rCity) {
+      if (!rName || !rEmail || !rPhone || !rCuisine || !rStreet || !rCity || !rZip) {
         showToast({ type: 'error', title: 'Error', body: 'Please fill all required fields' });
+        return;
+      }
+      if (!rFssai || rFssai.length !== 14) {
+        showToast({ type: 'error', title: 'Error', body: 'FSSAI number must be exactly 14 digits' });
+        return;
+      }
+      if (!rFssaiCert) {
+        showToast({ type: 'error', title: 'Error', body: 'Please upload FSSAI certificate' });
+        return;
+      }
+      if (rLat === null || rLng === null) {
+        showToast({ type: 'error', title: 'Error', body: 'Please fetch your restaurant location' });
         return;
       }
     } else if (appType === 'delivery') {
-      if (!dVehicleNum || !dLicense || !dCnic) {
+      if (!dVehicleNum || !dLicense || !dAadhaar) {
         showToast({ type: 'error', title: 'Error', body: 'Please fill all required fields' });
         return;
       }
-      if (dCnic.length !== 13) {
-        showToast({ type: 'error', title: 'Error', body: 'CNIC number must be exactly 13 digits' });
+      if (dAadhaar.length !== 12) {
+        showToast({ type: 'error', title: 'Error', body: 'Aadhaar number must be exactly 12 digits' });
+        return;
+      }
+      if (!dPhoto) {
+        showToast({ type: 'error', title: 'Error', body: 'Please upload your photo' });
+        return;
+      }
+      if (!dAadhaarFront) {
+        showToast({ type: 'error', title: 'Error', body: 'Please upload Aadhaar card front' });
+        return;
+      }
+      if (!dLicenseDoc) {
+        showToast({ type: 'error', title: 'Error', body: 'Please upload driving license photo' });
         return;
       }
     }
 
     try {
       setSubmitting(true);
-      const endpoint = appType === 'restaurant' ? '/api/applications/restaurant' : '/api/applications/delivery';
-      
-      const payload = appType === 'restaurant' 
-        ? {
-            name: rName, email: rEmail, phone: rPhone, restaurantType: rType,
-            cuisine: rCuisine.split(',').map(s => s.trim()).filter(Boolean),
-            address: { street: rStreet, city: rCity, state: rState, zipCode: rZip },
-            description: rDesc
-          }
-        : {
-            vehicleType: dVehicle, vehicleNumber: dVehicleNum,
-            licenseNumber: dLicense, cnicNumber: dCnic
-          };
 
-      const res = await fetch(`${appConfig.apiBaseUrl}${endpoint}`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`
-        },
-        body: JSON.stringify(payload)
-      });
-      const json = await res.json();
-      
-      if (!res.ok || !json.success) throw new Error(json.message);
+      if (appType === 'delivery') {
+        // Multipart upload for delivery application
+        const parts: any[] = [
+          { name: 'vehicleType', data: dVehicle },
+          { name: 'vehicleNumber', data: dVehicleNum.trim().toUpperCase() },
+          { name: 'licenseNumber', data: dLicense.trim().toUpperCase() },
+          { name: 'aadhaarNumber', data: dAadhaar.trim() },
+        ];
 
-      showToast({ type: 'success', title: 'Success', body: json.message });
+        if (dPhoto) {
+          parts.push({
+            name: 'photo',
+            filename: dPhoto.fileName,
+            type: dPhoto.type,
+            data: ReactNativeBlobUtil.wrap(dPhoto.uri.replace('file://', '')),
+          });
+        }
+        if (dAadhaarFront) {
+          parts.push({
+            name: 'aadhaarFront',
+            filename: dAadhaarFront.fileName,
+            type: dAadhaarFront.type,
+            data: ReactNativeBlobUtil.wrap(dAadhaarFront.uri.replace('file://', '')),
+          });
+        }
+        if (dAadhaarBack) {
+          parts.push({
+            name: 'aadhaarBack',
+            filename: dAadhaarBack.fileName,
+            type: dAadhaarBack.type,
+            data: ReactNativeBlobUtil.wrap(dAadhaarBack.uri.replace('file://', '')),
+          });
+        }
+        if (dLicenseDoc) {
+          parts.push({
+            name: 'licenseDocument',
+            filename: dLicenseDoc.fileName,
+            type: dLicenseDoc.type,
+            data: ReactNativeBlobUtil.wrap(dLicenseDoc.uri.replace('file://', '')),
+          });
+        }
+
+        const response = await ReactNativeBlobUtil.fetch(
+          'POST',
+          `${appConfig.apiBaseUrl}/api/applications/delivery`,
+          {
+            Authorization: `Bearer ${idToken}`,
+            'Content-Type': 'multipart/form-data',
+          },
+          parts,
+        );
+
+        const status = response.respInfo.status;
+        const json = JSON.parse(response.data);
+        if (status < 200 || status >= 300) throw new Error(json.message || `Submit failed (${status})`);
+
+        showToast({ type: 'success', title: 'Success', body: json.message });
+      } else if (appType === 'restaurant') {
+        // Multipart upload for restaurant application
+        const parts: any[] = [
+          { name: 'name', data: rName.trim() },
+          { name: 'email', data: rEmail.trim() },
+          { name: 'phone', data: rPhone.trim() },
+          { name: 'restaurantType', data: rType },
+          { name: 'cuisine', data: JSON.stringify(rCuisine.split(',').map(s => s.trim()).filter(Boolean)) },
+          { name: 'address', data: JSON.stringify({
+            line1: rStreet.trim(),
+            city: rCity.trim(),
+            pincode: rZip.trim(),
+            coordinates: { lat: rLat, lng: rLng },
+          })},
+          { name: 'fssaiNumber', data: rFssai.trim() },
+        ];
+        if (rDesc) parts.push({ name: 'description', data: rDesc.trim() });
+        if (rGstin) parts.push({ name: 'gstin', data: rGstin.trim().toUpperCase() });
+
+        if (rFssaiCert) {
+          parts.push({
+            name: 'fssaiCertificate',
+            filename: rFssaiCert.fileName,
+            type: rFssaiCert.type,
+            data: ReactNativeBlobUtil.wrap(rFssaiCert.uri.replace('file://', '')),
+          });
+        }
+        if (rGstCert) {
+          parts.push({
+            name: 'gstCertificate',
+            filename: rGstCert.fileName,
+            type: rGstCert.type,
+            data: ReactNativeBlobUtil.wrap(rGstCert.uri.replace('file://', '')),
+          });
+        }
+
+        const response = await ReactNativeBlobUtil.fetch(
+          'POST',
+          `${appConfig.apiBaseUrl}/api/applications/restaurant`,
+          {
+            Authorization: `Bearer ${idToken}`,
+            'Content-Type': 'multipart/form-data',
+          },
+          parts,
+        );
+
+        const status = response.respInfo.status;
+        const json = JSON.parse(response.data);
+        if (status < 200 || status >= 300) throw new Error(json.message || `Submit failed (${status})`);
+
+        showToast({ type: 'success', title: 'Success', body: json.message });
+      }
+
       setAppType(null);
       fetchExistingApps();
     } catch (err: any) {
@@ -128,6 +330,17 @@ export default function ApplicationFormScreen({ idToken, onBack }: Props) {
       </View>
     );
   };
+
+  const renderUploadBtn = (label: string, file: PickedFile | null, onPress: () => void, required = true) => (
+    <View style={st.uploadRow}>
+      <TouchableOpacity style={st.uploadBtn} onPress={onPress} activeOpacity={0.7}>
+        <Text style={st.uploadBtnText}>{file ? '✅ ' + (file.fileName.length > 20 ? file.fileName.slice(0, 20) + '…' : file.fileName) : `📷 ${label}`}{required ? ' *' : ''}</Text>
+      </TouchableOpacity>
+      {file && (
+        <Image source={{ uri: file.uri }} style={st.uploadPreview} />
+      )}
+    </View>
+  );
 
   if (appType === null) {
     return (
@@ -216,7 +429,7 @@ export default function ApplicationFormScreen({ idToken, onBack }: Props) {
             <TextInput style={st.input} value={rCuisine} onChangeText={setRCuisine} placeholder="Indian, Chinese, Fast Food" />
 
             <Text style={st.sectionSub}>Location Details</Text>
-            <Text style={st.label}>Street *</Text>
+            <Text style={st.label}>Street Address *</Text>
             <TextInput style={st.input} value={rStreet} onChangeText={setRStreet} />
             <Text style={st.label}>City *</Text>
             <TextInput style={st.input} value={rCity} onChangeText={setRCity} />
@@ -226,10 +439,51 @@ export default function ApplicationFormScreen({ idToken, onBack }: Props) {
                 <TextInput style={st.input} value={rState} onChangeText={setRState} />
               </View>
               <View style={{ flex: 1 }}>
-                <Text style={st.label}>Zip</Text>
-                <TextInput style={st.input} value={rZip} onChangeText={setRZip} />
+                <Text style={st.label}>Pincode *</Text>
+                <TextInput style={st.input} value={rZip} onChangeText={setRZip} keyboardType="number-pad" maxLength={6} />
               </View>
             </View>
+
+            <Text style={st.label}>Restaurant GPS Location *</Text>
+            {rLat !== null && rLng !== null ? (
+              <View style={st.coordsBanner}>
+                <Text style={st.coordsBannerText}>
+                  ✅ Coordinates: {rLat.toFixed(5)}, {rLng.toFixed(5)}
+                </Text>
+              </View>
+            ) : null}
+            <View style={st.row}>
+              <TouchableOpacity
+                style={[st.locationBtn, { flex: 1 }]}
+                onPress={() => fetchMyLocation(false)}
+                disabled={fetchingLocation}
+                activeOpacity={0.7}
+              >
+                {fetchingLocation ? (
+                  <ActivityIndicator color="#FFF" size="small" />
+                ) : (
+                  <Text style={st.locationBtnText}>📍 Auto-Detect GPS</Text>
+                )}
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[st.locationBtn, { flex: 1, backgroundColor: '#374151' }]}
+                onPress={() => setShowMapPicker(true)}
+                activeOpacity={0.7}
+              >
+                <Text style={st.locationBtnText}>🗺️ Pick on Map</Text>
+              </TouchableOpacity>
+            </View>
+
+            <Text style={st.sectionSub}>Compliance Documents</Text>
+            <Text style={st.label}>FSSAI License Number (14 digits) *</Text>
+            <TextInput style={st.input} value={rFssai} onChangeText={setRFssai} keyboardType="number-pad" maxLength={14} placeholder="12345678901234" />
+
+            {renderUploadBtn('Upload FSSAI Certificate', rFssaiCert, () => handlePickPhoto(setRFssaiCert))}
+
+            <Text style={st.label}>GSTIN (optional)</Text>
+            <TextInput style={st.input} value={rGstin} onChangeText={setRGstin} autoCapitalize="characters" placeholder="22AAAAA0000A1Z5" maxLength={15} />
+
+            {rGstin.length > 0 && renderUploadBtn('Upload GST Certificate', rGstCert, () => handlePickPhoto(setRGstCert), false)}
 
             <Text style={st.label}>Description</Text>
             <TextInput style={[st.input, { height: 80 }]} value={rDesc} onChangeText={setRDesc} multiline textAlignVertical="top" />
@@ -253,8 +507,15 @@ export default function ApplicationFormScreen({ idToken, onBack }: Props) {
             <Text style={st.label}>Driving License Number *</Text>
             <TextInput style={st.input} value={dLicense} onChangeText={setDLicense} autoCapitalize="characters" />
 
-            <Text style={st.label}>aadhar/ National ID Number (12 Digits) *</Text>
-            <TextInput style={st.input} value={dCnic} onChangeText={setDCnic} keyboardType="number-pad" maxLength={13} placeholder="1234567890123" />
+            <Text style={st.label}>Aadhaar Number (12 Digits) *</Text>
+            <TextInput style={st.input} value={dAadhaar} onChangeText={setDAadhaar} keyboardType="number-pad" maxLength={12} placeholder="123456789012" />
+
+            <Text style={st.sectionSub}>Upload Documents</Text>
+
+            {renderUploadBtn('Your Photo (Selfie)', dPhoto, () => handlePickPhoto(setDPhoto))}
+            {renderUploadBtn('Aadhaar Card Front', dAadhaarFront, () => handlePickPhoto(setDAadhaarFront))}
+            {renderUploadBtn('Aadhaar Card Back', dAadhaarBack, () => handlePickPhoto(setDAadhaarBack), false)}
+            {renderUploadBtn('Driving License Photo', dLicenseDoc, () => handlePickPhoto(setDLicenseDoc))}
           </View>
         )}
 
@@ -262,6 +523,33 @@ export default function ApplicationFormScreen({ idToken, onBack }: Props) {
           {submitting ? <ActivityIndicator color="#FFF" /> : <Text style={st.submitBtnText}>Submit Application</Text>}
         </PressableScale>
       </View>
+
+      <MapAddressPickerModal
+        visible={showMapPicker}
+        onClose={() => setShowMapPicker(false)}
+        initialLat={rLat || 24.7644}
+        initialLng={rLng || 85.0016}
+        onSelectLocation={async (lat, lng) => {
+          setRLat(lat);
+          setRLng(lng);
+          setShowMapPicker(false);
+          try {
+            const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1&accept-language=en`;
+            const res = await fetch(url, { headers: { 'User-Agent': 'TownPulseApp/1.0' } });
+            const data = await res.json();
+            if (data?.address) {
+              const a = data.address;
+              const streetVal = [a.road, a.suburb, a.neighbourhood].filter(Boolean).join(', ');
+              if (streetVal && !rStreet) setRStreet(streetVal);
+              const cityVal = a.city || a.town || a.village || a.county || '';
+              if (cityVal && !rCity) setRCity(cityVal);
+              if (a.state && !rState) setRState(a.state);
+              if (a.postcode && !rZip) setRZip(a.postcode.replace(/\D/g, '').slice(0, 6));
+            }
+          } catch {}
+          showToast({ type: 'success', title: 'Location Pinned', body: `${lat.toFixed(5)}, ${lng.toFixed(5)}` });
+        }}
+      />
     </ScrollView>
   );
 }
@@ -307,6 +595,15 @@ const st = StyleSheet.create({
 
   submitBtn: { backgroundColor: '#F5C116', borderRadius: 8, paddingVertical: 14, alignItems: 'center' },
   submitBtnText: { color: '#FFF', fontSize: 16, fontWeight: '700' },
+
+  uploadRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  uploadBtn: { flex: 1, backgroundColor: '#F9FAFB', borderWidth: 1, borderColor: '#D1D5DB', borderRadius: 8, paddingVertical: 12, paddingHorizontal: 14, borderStyle: 'dashed' },
+  uploadBtnText: { fontSize: 13, color: '#4B5563', fontWeight: '600' },
+  uploadPreview: { width: 48, height: 48, borderRadius: 8, borderWidth: 1, borderColor: '#D1D5DB' },
+
+  locationBtn: { backgroundColor: '#111827', borderRadius: 8, paddingVertical: 12, alignItems: 'center' },
+  locationBtnText: { color: '#FFF', fontSize: 14, fontWeight: '600' },
+
+  coordsBanner: { backgroundColor: '#ECFDF5', borderWidth: 1, borderColor: '#A7F3D0', borderRadius: 8, padding: 10, alignItems: 'center' },
+  coordsBannerText: { color: '#065F46', fontSize: 13, fontWeight: '700' },
 });
-
-

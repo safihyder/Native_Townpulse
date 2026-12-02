@@ -1,4 +1,4 @@
-import { Platform, PermissionsAndroid } from 'react-native';
+import { DeviceEventEmitter, Platform, PermissionsAndroid } from 'react-native';
 import messaging from '@react-native-firebase/messaging';
 import notifee, { AndroidImportance, AndroidCategory } from '@notifee/react-native';
 
@@ -44,23 +44,67 @@ export async function requestNotificationPermission(): Promise<boolean> {
 }
 
 /**
- * Sets up foreground message handling.
- * When a FCM message arrives while the app is in the foreground,
- * FCM suppresses the system notification — we use Notifee to
- * manually show it with HIGH priority and loud sound.
+ * Creates both notification channels on app startup.
+ * Safe to call multiple times — Android ignores duplicate channel creation.
+ */
+export async function setupNotificationChannels(): Promise<void> {
+  try {
+    await notifee.createChannel({
+      id: 'townpulse_orders_bg',
+      name: 'Order Alerts',
+      importance: AndroidImportance.HIGH,
+      sound: 'default',
+      vibration: true,
+      vibrationPattern: [300, 500, 300, 500],
+    });
+
+    await notifee.createChannel({
+      id: 'townpulse_general',
+      name: 'General Updates',
+      importance: AndroidImportance.DEFAULT,
+      sound: 'default',
+      vibration: true,
+    });
+  } catch (e) {
+    console.error('Failed to create notification channels:', e);
+  }
+}
+
+/**
+ * Sets up THE ONE centralized foreground message handler.
+ * This is the ONLY messaging().onMessage listener in the entire app.
+ *
+ * When a FCM message arrives in the foreground, the OS suppresses the
+ * native tray banner. We use Notifee to manually show it on the
+ * correct channel based on data.type.
+ *
+ * After displaying, emits DeviceEventEmitter events so individual
+ * screens (Restaurant/Delivery) can react (vibrate, refresh, etc.)
+ * WITHOUT creating their own onMessage listeners (which causes duplicates).
  */
 export function setupForegroundNotificationHandler() {
   return messaging().onMessage(async remoteMessage => {
-    console.log('Foreground FCM received:', remoteMessage);
+    console.log('[FCM Foreground] Received:', JSON.stringify(remoteMessage));
 
-    const title = String(remoteMessage.notification?.title || remoteMessage.data?.title || '🟢 New Order!');
-    const body = String(remoteMessage.notification?.body || remoteMessage.data?.body || 'A new order is waiting.');
+    const type = remoteMessage.data?.type;
+    const title = String(
+      remoteMessage.notification?.title || remoteMessage.data?.title || 'TownPulse',
+    );
+    const body = String(
+      remoteMessage.notification?.body || remoteMessage.data?.body || '',
+    );
+
+    // Pick channel based on message type
+    const isOrderType =
+      type === 'NEW_ORDER_RECEIVED' || type === 'DELIVERY_REQUEST_ASSIGNED';
+    const chId = isOrderType ? 'townpulse_orders_bg' : 'townpulse_general';
+    const imp = isOrderType ? AndroidImportance.HIGH : AndroidImportance.DEFAULT;
 
     try {
       const channelId = await notifee.createChannel({
-        id: 'townpulse_orders_bg',
-        name: 'New Orders',
-        importance: AndroidImportance.HIGH,
+        id: chId,
+        name: isOrderType ? 'Order Alerts' : 'General Updates',
+        importance: imp,
         sound: 'default',
         vibration: true,
       });
@@ -68,15 +112,29 @@ export function setupForegroundNotificationHandler() {
       await notifee.displayNotification({
         title,
         body,
+        data: remoteMessage.data,
         android: {
           channelId,
-          importance: AndroidImportance.HIGH,
-          category: AndroidCategory.ALARM,
+          importance: imp,
+          ...(isOrderType ? { category: AndroidCategory.ALARM } : {}),
           pressAction: { id: 'default' },
         },
       });
     } catch (e) {
-      console.error('Notifee foreground display error:', e);
+      console.error('[FCM Foreground] Notifee display error:', e);
+    }
+
+    // Emit events so individual screens can react without duplicate listeners
+    if (type === 'NEW_ORDER_RECEIVED') {
+      DeviceEventEmitter.emit('tp:new_order', remoteMessage.data);
+    } else if (type === 'DELIVERY_REQUEST_ASSIGNED') {
+      DeviceEventEmitter.emit('tp:new_dispatch', remoteMessage.data);
+    } else if (type === 'ORDER_CANCELLED') {
+      DeviceEventEmitter.emit('tp:order_cancelled', remoteMessage.data);
+    } else if (type === 'ORDER_DELIVERED') {
+      DeviceEventEmitter.emit('tp:order_delivered', remoteMessage.data);
+    } else if (type === 'ADMIN_BROADCAST') {
+      DeviceEventEmitter.emit('tp:broadcast', remoteMessage.data);
     }
   });
 }

@@ -223,8 +223,8 @@ export function LocationSelectorModal({ visible, idToken, onClose, onSelect }: P
       <MapAddressPickerModal
         visible={showMapPicker}
         onClose={() => setShowMapPicker(false)}
-        initialLat={28.6139} // fallback
-        initialLng={77.2090} // fallback
+        initialLat={newCoords?.lat || (addresses.length > 0 && addresses[0].location?.coordinates?.[1]) || 24.7644}
+        initialLng={newCoords?.lng || (addresses.length > 0 && addresses[0].location?.coordinates?.[0]) || 85.0016}
         onSelectLocation={async (lat, lng) => {
           setNewCoords({ lat, lng });
           setCoordsSource('map');

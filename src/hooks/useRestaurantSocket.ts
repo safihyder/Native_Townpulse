@@ -36,7 +36,8 @@ export function useRestaurantSocket() {
   const [statusMap, setStatusMap] = useState<StatusMap>({});
   const [serverTime, setServerTime] = useState<ServerTime | null>(null);
 
-  const onNewOrder = useRef<((data: { restaurantId: string; orderId: string; total: number }) => void) | null>(null);
+  const onNewOrder = useRef<((data: { restaurantId: string; orderId: string; total?: number; grandTotal?: number; paymentMode?: string }) => void) | null>(null);
+  const onOrderStatusUpdate = useRef<((data: { restaurantId?: string; orderId: string; status: string }) => void) | null>(null);
   const onRestaurantUpdate = useRef<((data: { restaurantId: string }) => void) | null>(null);
 
   useEffect(() => {
@@ -94,6 +95,14 @@ export function useRestaurantSocket() {
         if (!destroyed) onNewOrder.current?.(data);
       });
 
+      socket.on('new_order_received', (data: any) => {
+        if (!destroyed) onNewOrder.current?.(data);
+      });
+
+      socket.on('order_status_updated', (data: any) => {
+        if (!destroyed) onOrderStatusUpdate.current?.(data);
+      });
+
       socket.on('restaurant_updated', (data: any) => {
         if (!destroyed) onRestaurantUpdate.current?.(data);
       });
@@ -111,5 +120,5 @@ export function useRestaurantSocket() {
     };
   }, []);
 
-  return { statusMap, serverTime, connected, onNewOrder, onRestaurantUpdate, socketRef };
+  return { statusMap, serverTime, connected, onNewOrder, onOrderStatusUpdate, onRestaurantUpdate, socketRef };
 }

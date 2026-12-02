@@ -24,6 +24,7 @@ import {
 import LinearGradient from 'react-native-linear-gradient';
 import { appConfig } from '../../config/appConfig';
 import { useCart } from '../../context/CartContext';
+import { useToast } from '../../context/ToastContext';
 import CustomizeSheet, { CustomizableItem } from './CustomizeSheet';
 import {
   StarIcon,
@@ -69,6 +70,10 @@ interface Restaurant {
   rating?: number;
   numReviews?: number;
   type?: string;
+  isServiceable?: boolean;
+  serviceableMessage?: string | null;
+  distanceKm?: number;
+  estimatedDeliveryTime?: string;
 }
 
 interface Props {
@@ -107,17 +112,23 @@ function PlusCircle({ size = 28 }: { size?: number }) {
 }
 
 // ── Qty stepper ────────────────────────────────────────────────────────────────
-function QtyControl({ item, restaurant, onCustomize, variant = 'default' }: {
+function QtyControl({ item, restaurant, onCustomize, onBlockedAdd, variant = 'default' }: {
   item: MenuItem; restaurant: Restaurant;
   onCustomize: () => void;
+  onBlockedAdd?: () => void;
   variant?: 'default' | 'card';
 }) {
   const { addItem, removeItem, getQty } = useCart();
   const qty = getQty(item._id);
   const price = effectivePrice(item);
   const isCustomizable = (item.hasVariants && (item.variants?.length ?? 0) > 0) || (item.globalAddOns?.length ?? 0) > 0;
+  const isUnserviceable = restaurant.isServiceable === false;
 
   const doAdd = () => {
+    if (isUnserviceable) {
+      onBlockedAdd?.();
+      return;
+    }
     if (isCustomizable) {
       onCustomize();
     } else {
@@ -131,7 +142,7 @@ function QtyControl({ item, restaurant, onCustomize, variant = 'default' }: {
   if (variant === 'card') {
     if (qty === 0) {
       return (
-        <TouchableOpacity onPress={doAdd} activeOpacity={0.8}>
+        <TouchableOpacity onPress={doAdd} activeOpacity={0.8} style={isUnserviceable ? { opacity: 0.45 } : undefined}>
           <PlusCircle size={30} />
         </TouchableOpacity>
       );
@@ -152,9 +163,9 @@ function QtyControl({ item, restaurant, onCustomize, variant = 'default' }: {
   // default variant
   if (qty === 0) {
     return (
-      <TouchableOpacity style={ms.addBtn} onPress={doAdd} activeOpacity={0.8}>
-        <Text style={ms.addBtnText}>ADD</Text>
-        <Text style={ms.addBtnPlus}>+</Text>
+      <TouchableOpacity style={[ms.addBtn, isUnserviceable && ms.addBtnDisabled]} onPress={doAdd} activeOpacity={0.8}>
+        <Text style={[ms.addBtnText, isUnserviceable && ms.addBtnTextDisabled]}>ADD</Text>
+        <Text style={[ms.addBtnPlus, isUnserviceable && ms.addBtnTextDisabled]}>+</Text>
       </TouchableOpacity>
     );
   }
@@ -172,8 +183,8 @@ function QtyControl({ item, restaurant, onCustomize, variant = 'default' }: {
 }
 
 // ── Horizontal Bestseller Card ─────────────────────────────────────────────────
-function BestsellerCard({ item, restaurant, onCustomize }: {
-  item: MenuItem; restaurant: Restaurant; onCustomize: () => void;
+function BestsellerCard({ item, restaurant, onCustomize, onBlockedAdd }: {
+  item: MenuItem; restaurant: Restaurant; onCustomize: () => void; onBlockedAdd?: () => void;
 }) {
   const price = effectivePrice(item);
   const img = item.images?.[0];
@@ -206,15 +217,15 @@ function BestsellerCard({ item, restaurant, onCustomize }: {
         <View style={{ flex: 1 }}>
           <Text style={ms.bsPrice}>₹{price}</Text>
         </View>
-        <QtyControl item={item} restaurant={restaurant} onCustomize={onCustomize} variant="card" />
+        <QtyControl item={item} restaurant={restaurant} onCustomize={onCustomize} onBlockedAdd={onBlockedAdd} variant="card" />
       </View>
     </View>
   );
 }
 
 // ── Menu Item Row (vertical list) ──────────────────────────────────────────────
-function MenuItemRow({ item, restaurant, onCustomize }: {
-  item: MenuItem; restaurant: Restaurant; onCustomize: () => void;
+function MenuItemRow({ item, restaurant, onCustomize, onBlockedAdd }: {
+  item: MenuItem; restaurant: Restaurant; onCustomize: () => void; onBlockedAdd?: () => void;
 }) {
   const price = effectivePrice(item);
   const img = item.images?.[0];
@@ -259,7 +270,7 @@ function MenuItemRow({ item, restaurant, onCustomize }: {
       {/* Add button */}
       <View style={ms.listAction}>
         {item.isAvailable ? (
-          <QtyControl item={item} restaurant={restaurant} onCustomize={onCustomize} />
+          <QtyControl item={item} restaurant={restaurant} onCustomize={onCustomize} onBlockedAdd={onBlockedAdd} />
         ) : (
           <Text style={ms.unavailText}>Unavailable</Text>
         )}
@@ -278,7 +289,21 @@ export default function RestaurantMenuScreen({ restaurantId, highlightItemId, on
   const [activeCategory, setActive] = useState('');
   const [activeBannerIdx, setActiveBannerIdx] = useState(0);
   const [infoVisible, setInfoVisible] = useState(false);
-  const { itemCount, subtotal, addItem } = useCart();
+  const { cart, itemCount, subtotal, addItem } = useCart();
+  const { showToast } = useToast();
+
+  const userLat = cart.deliveryAddress?.coordinates?.lat ?? cart.deliveryAddress?.lat;
+  const userLng = cart.deliveryAddress?.coordinates?.lng ?? cart.deliveryAddress?.lng;
+
+  const notifyOutOfArea = useCallback(() => {
+    showToast({
+      type: 'warning',
+      title: 'Out of Delivery Area',
+      body:
+        restaurant?.serviceableMessage ||
+        'This restaurant does not deliver to your selected address.',
+    });
+  }, [restaurant?.serviceableMessage, showToast]);
 
   const [customizeItem, setCustomizeItem] = useState<CustomizableItem | null>(null);
 
@@ -290,11 +315,15 @@ export default function RestaurantMenuScreen({ restaurantId, highlightItemId, on
   useEffect(() => {
     (async () => {
       try {
-        const restDoc = await apiFetch(`/api/restaurants/${restaurantId}`);
+        const coordQs =
+          userLat != null && userLng != null
+            ? `?lat=${encodeURIComponent(String(userLat))}&lng=${encodeURIComponent(String(userLng))}`
+            : '';
+        const restDoc = await apiFetch(`/api/restaurants/${restaurantId}${coordQs}`);
         const r: Restaurant = restDoc;
         setRestaurant(r);
 
-        const itemsJson = await apiFetch(`/api/items/restaurant/${r._id}`);
+        const itemsJson = await apiFetch(`/api/items/restaurant/${r._id}${coordQs}`);
         const items: MenuItem[] = (itemsJson.items ?? []);
         setAllItems(items);
 
@@ -338,7 +367,7 @@ export default function RestaurantMenuScreen({ restaurantId, highlightItemId, on
         setLoading(false);
       }
     })();
-  }, [restaurantId]);
+  }, [restaurantId, userLat, userLng]);
 
   // ── Animate cart bar ─────────────────────────────────────────────────────────
   useEffect(() => {
@@ -409,6 +438,7 @@ export default function RestaurantMenuScreen({ restaurantId, highlightItemId, on
               item={item}
               restaurant={restaurant}
               onCustomize={() => setCustomizeItem(item as any)}
+              onBlockedAdd={notifyOutOfArea}
             />
           ) : null
         }
@@ -524,9 +554,24 @@ export default function RestaurantMenuScreen({ restaurantId, highlightItemId, on
                 </View>
                 <View style={ms.metaChip}>
                   <ClockIcon size={14} color="#6B7280" />
-                  <Text style={ms.metaChipText}>{restaurant?.avgDeliveryTime ?? '25-35 min'}</Text>
+                  <Text style={ms.metaChipText}>{restaurant?.estimatedDeliveryTime ?? restaurant?.avgDeliveryTime ?? '25-35 min'}</Text>
                 </View>
+                {restaurant?.distanceKm != null ? (
+                  <View style={ms.metaChip}>
+                    <LocationPinIcon size={14} color="#6B7280" />
+                    <Text style={ms.metaChipText}>{Number(restaurant.distanceKm).toFixed(1)} km</Text>
+                  </View>
+                ) : null}
               </View>
+
+              {restaurant?.isServiceable === false && (
+                <View style={ms.unserviceableBanner}>
+                  <Text style={ms.unserviceableTitle}>Out of Delivery Area</Text>
+                  <Text style={ms.unserviceableMsg}>
+                    {restaurant.serviceableMessage || 'This restaurant does not deliver to your selected address.'}
+                  </Text>
+                </View>
+              )}
             </View>
 
             {/* ── Super Hot / Bestsellers Horizontal ───────────────────── */}
@@ -547,6 +592,7 @@ export default function RestaurantMenuScreen({ restaurantId, highlightItemId, on
                         item={item}
                         restaurant={restaurant}
                         onCustomize={() => setCustomizeItem(item as any)}
+                        onBlockedAdd={notifyOutOfArea}
                       />
                     ) : null
                   }
@@ -609,6 +655,10 @@ export default function RestaurantMenuScreen({ restaurantId, highlightItemId, on
         restaurantName={restaurant?.name || ''}
         onConfirm={({ variantName, finalPrice, addons, addonTotal }) => {
           if (!customizeItem || !restaurant) return;
+          if (restaurant.isServiceable === false) {
+            notifyOutOfArea();
+            return;
+          }
           addItem(restaurant._id, restaurant.name, {
             itemId: customizeItem._id,
             name: customizeItem.name,
@@ -843,8 +893,31 @@ const ms = StyleSheet.create({
     borderWidth: 1.5, borderColor: '#F5A623', borderRadius: 10,
     paddingHorizontal: 14, paddingVertical: 7, backgroundColor: '#FFF',
   },
+  addBtnDisabled: { borderColor: '#D1D5DB', backgroundColor: '#F9FAFB' },
   addBtnText: { color: '#F5A623', fontSize: 13, fontWeight: '800' },
   addBtnPlus: { color: '#F5A623', fontSize: 17, fontWeight: '800', lineHeight: 18 },
+  addBtnTextDisabled: { color: '#9CA3AF' },
+  unserviceableBanner: {
+    marginTop: 12,
+    backgroundColor: '#FEF2F2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  unserviceableTitle: {
+    color: '#991B1B',
+    fontSize: 13,
+    fontWeight: '800',
+    marginBottom: 2,
+  },
+  unserviceableMsg: {
+    color: '#B91C1C',
+    fontSize: 12,
+    lineHeight: 17,
+    fontWeight: '500',
+  },
   stepper: {
     flexDirection: 'row', alignItems: 'center', gap: 12,
     backgroundColor: '#F5A623', borderRadius: 10,

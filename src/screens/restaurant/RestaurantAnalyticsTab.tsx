@@ -62,14 +62,6 @@ export function RestaurantAnalyticsTab({ dashboard, apiFetch }: Props) {
 
     let cancelled = false;
     const loadAllPages = async () => {
-      // ⚠️ GET /api/orders/restaurant/history is NOT in the pushed backend
-      Alert.alert(
-        '⚠️ API Not Available',
-        'GET /api/orders/restaurant/history is not available in the pushed backend.\n\nPurpose: Fetches paginated restaurant order history for analytics and revenue charts.\n\nUsed by: RestaurantAnalyticsTab',
-        [{ text: 'OK' }]
-      );
-      return;
-
       let accumulated: SlimOrder[] = [];
       const limit = 500; // Larger limit for fewer network roundtrips
 
@@ -317,8 +309,8 @@ export function RestaurantAnalyticsTab({ dashboard, apiFetch }: Props) {
       {/* Greeting Card */}
       <View style={styles.greetingCard}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-          <View>
-            <Text style={styles.greetingTitle}>Restaurant Overview</Text>
+          <View style={{ flex: 1, marginRight: 8 }}>
+            <Text style={styles.greetingTitle} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>Restaurant Overview</Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <Text style={styles.greetingSub}>Your business at a glance</Text>
               {historyLoading && <ActivityIndicator size="small" color="#F5A623" />}
@@ -728,8 +720,8 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.04,
     shadowRadius: 8,
   },
-  greetingTitle: { color: '#1C2434', fontSize: 22, fontWeight: '900' },
-  greetingSub: { color: '#9CA3AF', fontSize: 13, marginTop: 4 },
+  greetingTitle: { color: '#1C2434', fontSize: 17, fontWeight: '900' },
+  greetingSub: { color: '#9CA3AF', fontSize: 12, marginTop: 4 },
   card: {
     backgroundColor: '#FFFFFF',
     borderRadius: 16,
@@ -744,21 +736,21 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
   },
   cardHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 },
-  cardTitle: { color: '#1C2434', fontSize: 17, fontWeight: '800', marginBottom: 12 },
+  cardTitle: { color: '#1C2434', fontSize: 16, fontWeight: '800', marginBottom: 12, flexShrink: 1 },
   dropdownBtn: { backgroundColor: '#F7F8FA', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10, borderWidth: 1, borderColor: '#F3F4F6' },
   dropdownBtnText: { color: '#6B7280', fontSize: 12, fontWeight: '700' },
   dropdown: { position: 'absolute', top: 36, right: 0, backgroundColor: '#FFF', borderRadius: 12, borderWidth: 1, borderColor: '#F3F4F6', shadowColor: '#000', shadowOpacity: 0.1, shadowRadius: 8, elevation: 8, zIndex: 99, minWidth: 140 },
   dropdownItem: { paddingVertical: 10, paddingHorizontal: 14 },
   dropdownItemText: { color: '#374151', fontSize: 13, fontWeight: '600' },
   pctRow: { flexDirection: 'row', gap: 8 },
-  pctPill: { flex: 1, borderRadius: 14, padding: 12, alignItems: 'center', gap: 2 },
-  pctNum: { fontSize: 22, fontWeight: '900' },
+  pctPill: { flex: 1, borderRadius: 14, padding: 10, alignItems: 'center', gap: 2 },
+  pctNum: { fontSize: 20, fontWeight: '900' },
   pctLabel: { color: '#9CA3AF', fontSize: 10, fontWeight: '700' },
   chartBox: { backgroundColor: '#FAFAFA', borderRadius: 14, padding: 16, borderWidth: 1, borderColor: '#F3F4F6' },
   statGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  statCard: { width: '48%', flexGrow: 1, padding: 14, borderRadius: 14, alignItems: 'center', gap: 2 },
-  statValue: { fontSize: 20, fontWeight: '900' },
-  statLabel: { color: '#9CA3AF', fontSize: 10, fontWeight: '700', textTransform: 'uppercase', marginTop: 2 },
+  statCard: { width: '48%', flexGrow: 1, padding: 12, borderRadius: 14, alignItems: 'center', gap: 2 },
+  statValue: { fontSize: 18, fontWeight: '900' },
+  statLabel: { color: '#9CA3AF', fontSize: 9, fontWeight: '700', textTransform: 'uppercase', marginTop: 2, textAlign: 'center' },
   listRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#F3F4F6' },
   listDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#F5A623' },
   listMain: { color: '#1C2434', fontSize: 15, fontWeight: '700' },

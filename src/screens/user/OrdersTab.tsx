@@ -4,6 +4,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   RefreshControl,
   StyleSheet,
@@ -20,6 +21,7 @@ import { appConfig } from '../../config/appConfig';
 import { generateInvoicePdf, InvoiceOrderData } from '../../utils/InvoiceGenerator';
 import { SearchIcon } from '../../components/SvgIcons';
 import { useToast } from '../../context/ToastContext';
+import { cancelOrder } from '../../services/userApi';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 interface OrderItem {
@@ -80,6 +82,7 @@ export default function OrdersTab({ idToken, onOpenTracking, onOpenReview, onBac
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [generatingInvoice, setGeneratingInvoice] = useState(false);
+  const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
 
   // Tabs state
   type TabType = 'Delivery' | 'History' | 'Rating';
@@ -89,8 +92,52 @@ export default function OrdersTab({ idToken, onOpenTracking, onOpenReview, onBac
   const [isSearching, setIsSearching] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
+  const [fetchError, setFetchError] = useState<string | null>(null);
+
+  const handleCancelOrder = (order: OrderDoc) => {
+    Alert.alert(
+      'Cancel Order',
+      'Are you sure you want to cancel this order? This can only be done before the restaurant accepts your order.',
+      [
+        { text: 'Keep Order', style: 'cancel' },
+        {
+          text: 'Cancel Order',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              setCancellingOrderId(order._id);
+              const targetId = order._id || order.orderId;
+              const res = await cancelOrder(idToken, targetId, 'Customer cancelled before acceptance');
+              if (res?.success) {
+                showToast({
+                  type: 'success',
+                  title: 'Order Cancelled',
+                  body: res.message || 'Your order has been cancelled.',
+                });
+                fetchOrders();
+              } else {
+                throw new Error(res?.message || 'Failed to cancel order');
+              }
+            } catch (err: any) {
+              showToast({
+                type: 'error',
+                title: 'Cannot Cancel Order',
+                body: err.message || 'Restaurant may have already accepted the order.',
+              });
+              fetchOrders();
+            } finally {
+              setCancellingOrderId(null);
+            }
+          },
+        },
+      ]
+    );
+  };
+
   const fetchOrders = useCallback(async () => {
     try {
+      setFetchError(null);
+      console.log('[OrdersTab] Fetching orders with token:', idToken?.slice(0, 20) + '...');
       const res = await fetch(`${appConfig.apiBaseUrl}/api/orders/my-orders?t=${Date.now()}`, {
         headers: { 
           Authorization: `Bearer ${idToken}`,
@@ -99,11 +146,21 @@ export default function OrdersTab({ idToken, onOpenTracking, onOpenReview, onBac
         },
       });
       const json = await res.json();
+      console.log('[OrdersTab] Response status:', res.status, 'success:', json.success, 'count:', json.orders?.length ?? json.data?.length ?? json.count ?? 0);
       if (json.success) {
-        setOrders(json.orders ?? []);
+        // Backend may return orders in `orders` or `data` field
+        const orderList = json.orders ?? json.data ?? [];
+        setOrders(orderList);
+        if (orderList.length === 0) {
+          console.log('[OrdersTab] API returned 0 orders');
+        }
+      } else {
+        console.error('[OrdersTab] API error:', json.message);
+        setFetchError(json.message || 'Failed to load orders');
       }
     } catch (e: any) {
-      console.error('[OrdersTab]', e.message);
+      console.error('[OrdersTab] Network error:', e.message);
+      setFetchError(e.message || 'Network error');
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -323,13 +380,29 @@ export default function OrdersTab({ idToken, onOpenTracking, onOpenReview, onBac
                 </View>
               )}
 
-              {/* ETA Pill Row */}
+              {/* ETA Pill Row & Cancel Action */}
               <View style={st.etaPillContainer}>
-                <View style={st.etaPill}>
-                   <Text style={st.etaPillText}>{etaStr}</Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <View style={st.etaPill}>
+                     <Text style={st.etaPillText}>{etaStr}</Text>
+                  </View>
+                  {item.items.length > 1 && (
+                    <Text style={st.moreItemsText}>+ {item.items.length - 1} more items</Text>
+                  )}
                 </View>
-                {item.items.length > 1 && (
-                  <Text style={st.moreItemsText}>+ {item.items.length - 1} more items</Text>
+                {item.status === 'PLACED' && (
+                  <TouchableOpacity
+                    style={st.cardCancelBtn}
+                    onPress={() => handleCancelOrder(item)}
+                    disabled={cancellingOrderId === item._id}
+                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                  >
+                    {cancellingOrderId === item._id ? (
+                      <ActivityIndicator size="small" color="#DC2626" />
+                    ) : (
+                      <Text style={st.cardCancelBtnText}>Cancel</Text>
+                    )}
+                  </TouchableOpacity>
                 )}
               </View>
 
@@ -339,7 +412,11 @@ export default function OrdersTab({ idToken, onOpenTracking, onOpenReview, onBac
         ListEmptyComponent={
           <View style={st.empty}>
             <Text style={{ fontSize: 56 }}>📦</Text>
-            <Text style={st.emptyTitle}>No orders found</Text>
+            <Text style={st.emptyTitle}>{fetchError ? 'Failed to load orders' : 'No orders found'}</Text>
+            {fetchError && <Text style={{ color: '#EF4444', marginTop: 8, textAlign: 'center', paddingHorizontal: 20 }}>{fetchError}</Text>}
+            <TouchableOpacity onPress={onRefresh} style={{ marginTop: 16, backgroundColor: '#4F46E5', paddingHorizontal: 20, paddingVertical: 10, borderRadius: 8 }}>
+              <Text style={{ color: '#FFF', fontWeight: '700' }}>Retry</Text>
+            </TouchableOpacity>
           </View>
         }
       />
@@ -456,6 +533,22 @@ const st = StyleSheet.create({
   },
   etaPillText: { color: '#FFF', fontSize: 11, fontWeight: '700' },
   moreItemsText: { color: '#9CA3AF', fontSize: 12, fontWeight: '500' },
+
+  cardCancelBtn: {
+    backgroundColor: '#FEE2E2',
+    borderWidth: 1,
+    borderColor: '#FCA5A5',
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cardCancelBtnText: {
+    color: '#DC2626',
+    fontSize: 12,
+    fontWeight: '700',
+  },
 
   // Empty
   empty: { paddingVertical: 60, alignItems: 'center' },

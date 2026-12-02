@@ -29,7 +29,7 @@ const TOAST_COLORS: Record<ToastType, { bg: string; border: string; icon: string
   error: {
     bg: '#FEF2F2',
     border: '#FECACA',
-    icon: '✕',
+    icon: 'ℹ',
     text: '#991B1B',
   },
   success: {

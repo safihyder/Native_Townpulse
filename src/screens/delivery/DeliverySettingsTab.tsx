@@ -2,6 +2,11 @@ import React, { useState } from 'react';
 import { ActivityIndicator, Image, ScrollView, StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
 import { BadgeCheckIcon, ScooterIcon } from '../../components/SvgIcons';
 import { setDeliveryMode } from '../../services/deliveryApi';
+import {
+  checkLocationServicesEnabled,
+  getCurrentPosition,
+  requestLocationPermission,
+} from '../../services/locationService';
 import { useToast } from '../../context/ToastContext';
 
 type Mode = 'OFFLINE' | 'ONLINE_AVAILABLE' | 'PAUSED';
@@ -21,7 +26,38 @@ export function DeliverySettingsTab({ idToken, partnerName, partnerRole, onSignO
   const handleModeChange = async (newMode: Mode) => {
     setSaving(true);
     try {
-      await setDeliveryMode(idToken, newMode);
+      let coords: { lat: number; lng: number } | undefined;
+      if (newMode === 'ONLINE_AVAILABLE') {
+        const granted = await requestLocationPermission();
+        if (!granted) {
+          showToast({
+            type: 'error',
+            title: 'Location Permission Required',
+            body: 'Grant location access before going online.',
+          });
+          return;
+        }
+        const gpsEnabled = await checkLocationServicesEnabled();
+        if (!gpsEnabled) {
+          showToast({
+            type: 'error',
+            title: 'GPS Required',
+            body: 'Please enable device Location / GPS before going online.',
+          });
+          return;
+        }
+        const pos = await getCurrentPosition().catch(() => null);
+        if (!pos) {
+          showToast({
+            type: 'error',
+            title: 'GPS Signal Unavailable',
+            body: 'Waiting for a live GPS fix. Move to an open area or toggle Location and retry.',
+          });
+          return;
+        }
+        coords = { lat: pos.latitude, lng: pos.longitude };
+      }
+      await setDeliveryMode(idToken, newMode, coords);
       setMode(newMode);
       showToast({ type: 'success', title: 'Status Updated', body: `You are now set to ${newMode.replace(/_/g, ' ').toLowerCase()}.` });
     } catch (e: any) {

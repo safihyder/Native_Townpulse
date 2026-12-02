@@ -1,16 +1,18 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
-  View, Text, TextInput, TouchableOpacity, StyleSheet, Image, ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView
+  View, Text, TextInput, TouchableOpacity, StyleSheet, Image, ActivityIndicator,
+  KeyboardAvoidingView, Platform, ScrollView, Keyboard, LayoutAnimation, UIManager, Modal
 } from 'react-native';
 import { theme } from '../theme/tokens';
 import LinearGradient from 'react-native-linear-gradient';
 import { appConfig } from '../config/appConfig';
 
-// We import all images to find the right ones; in a real scenario we'd rename them
+if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
+  UIManager.setLayoutAnimationEnabledExperimental(true);
+}
+
 const IMG_1 = require('../assets/images/887afb413e71cf0163583602e8a9969c31cb6d3c.png');
 const IMG_2 = require('../assets/images/3d8cc70c77177be243430454adce888c-removebg-preview.png');
-const GOOGLE_LOGO = require('../assets/images/google logo.png');
-// You can adjust these imports once you verify which is which.
 
 interface Props {
   isBusy: boolean;
@@ -19,7 +21,7 @@ interface Props {
   isGoogleLinked?: boolean;
   onSendOtp: (phone: string) => void;
   onVerifyOtp: (otp: string, email?: string) => void;
-  onGoogleSignIn: () => void;
+  onGoogleSignIn?: () => void;
   phoneDraft: string;
   onChangePhone: (phone: string) => void;
   otpDraft: string;
@@ -37,6 +39,56 @@ export function AuthUnifiedScreen({
 }: Props) {
 
   const [isNewUser, setIsNewUser] = useState(false);
+  const [isKeyboardVisible, setIsKeyboardVisible] = useState(false);
+  const [wrongOtpModalVisible, setWrongOtpModalVisible] = useState(false);
+  const scrollViewRef = useRef<ScrollView>(null);
+
+  useEffect(() => {
+    if (errorMessage && (
+      errorMessage.toLowerCase().includes('otp') ||
+      errorMessage.toLowerCase().includes('code') ||
+      errorMessage.toLowerCase().includes('verification') ||
+      errorMessage.toLowerCase().includes('invalid') ||
+      errorMessage.toLowerCase().includes('incorrect')
+    )) {
+      setWrongOtpModalVisible(true);
+    }
+  }, [errorMessage]);
+
+  const handleTryAgain = () => {
+    setWrongOtpModalVisible(false);
+    onChangeOtp('');
+  };
+
+  useEffect(() => {
+    const showSub = Keyboard.addListener(
+      Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow',
+      () => {
+        LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+        setIsKeyboardVisible(true);
+        setTimeout(() => {
+          scrollViewRef.current?.scrollToEnd({ animated: true });
+        }, 50);
+      }
+    );
+    const hideSub = Keyboard.addListener(
+      Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide',
+      () => {
+        LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+        setIsKeyboardVisible(false);
+      }
+    );
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (otpDraft.length === 6) {
+      scrollViewRef.current?.scrollToEnd({ animated: true });
+    }
+  }, [otpDraft]);
 
   const handleSendOtp = () => {
     // Call the parent's OTP function immediately so the UI responds instantly (shows loading spinner)
@@ -59,7 +111,13 @@ export function AuthUnifiedScreen({
       style={styles.container}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <ScrollView contentContainerStyle={styles.scrollContent} bounces={false}>
+      <ScrollView
+        ref={scrollViewRef}
+        contentContainerStyle={styles.scrollContent}
+        bounces={false}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
         {/* Top Section */}
         <LinearGradient
           colors={['#DFEFF8', '#FEEBC5']}
@@ -112,32 +170,18 @@ export function AuthUnifiedScreen({
             editable={otpSent && !isBusy}
           />
 
-          {/* Email Input for NEW users */}
-          {otpSent && isNewUser && !isGoogleLinked && (
-            <>
-              <Text style={[styles.label, { marginTop: 16 }]}>Email Address (Required)</Text>
-              <TextInput
-                style={styles.input}
-                placeholder="Enter your email"
-                placeholderTextColor={theme.colors.ink500}
-                keyboardType="email-address"
-                autoCapitalize="none"
-                value={emailDraft}
-                onChangeText={onChangeEmail}
-                editable={!isBusy}
-              />
-            </>
+          {/* Bottom Image — shown when keyboard is not visible, hides when dial pad opens so Sign In moves upward */}
+          {!isKeyboardVisible && (
+            <View style={styles.bottomImageContainer}>
+              <Image source={IMG_2} style={styles.bottomImage} resizeMode="contain" />
+            </View>
           )}
 
-          {/* Bottom Image */}
-          <View style={styles.bottomImageContainer}>
-            <Image source={IMG_2} style={styles.bottomImage} resizeMode="contain" />
-          </View>
-
+          {/* Primary Action Button */}
           <TouchableOpacity
             style={[
-              styles.primaryBtn, 
-              (!otpSent || otpDraft.length !== 6 || (isNewUser && emailDraft.length < 5 && !isGoogleLinked) || isBusy) && { opacity: 0.5 }
+              styles.primaryBtn,
+              (!otpSent || otpDraft.length !== 6 || isBusy) && { opacity: 0.5 }
             ]}
             onPress={() => onVerifyOtp(otpDraft, isNewUser ? emailDraft : undefined)}
             disabled={!otpSent || otpDraft.length !== 6 || isBusy}
@@ -146,23 +190,39 @@ export function AuthUnifiedScreen({
               <Text style={styles.primaryBtnText}>{isGoogleLinked ? 'Verify & Continue' : 'Sign in'}</Text>
             )}
           </TouchableOpacity>
-
-          {!isGoogleLinked && (
-            <TouchableOpacity
-              style={styles.googleBtn}
-              onPress={onGoogleSignIn}
-              disabled={isBusy}
-            >
-              <Image
-                source={GOOGLE_LOGO}
-                style={styles.googleIconImage}
-                resizeMode="contain"
-              />
-              <Text style={styles.googleBtnText}>Sign in with google</Text>
-            </TouchableOpacity>
-          )}
         </View>
       </ScrollView>
+
+      {/* Incorrect OTP Modal Popup with Try Again Button */}
+      <Modal visible={wrongOtpModalVisible} transparent animationType="fade">
+        <View style={styles.modalOverlay}>
+          <View style={styles.modalCard}>
+            <View style={styles.modalIconBox}>
+              <Text style={{ fontSize: 36 }}>❌</Text>
+            </View>
+            <Text style={styles.modalTitle}>Incorrect OTP</Text>
+            <Text style={styles.modalSubtitle}>
+              The 6-digit verification code you entered is invalid or expired. Please check your SMS and try again.
+            </Text>
+
+            <TouchableOpacity style={styles.modalTryAgainBtn} activeOpacity={0.8} onPress={handleTryAgain}>
+              <Text style={styles.modalTryAgainText}>Try Again</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.modalResendBtn}
+              activeOpacity={0.7}
+              onPress={() => {
+                setWrongOtpModalVisible(false);
+                onChangeOtp('');
+                onSendOtp(phoneDraft);
+              }}
+            >
+              <Text style={styles.modalResendText}>Resend OTP Code</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </KeyboardAvoidingView>
   );
 }
@@ -271,22 +331,69 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '800',
   },
-  googleBtn: {
-    backgroundColor: '#E5E7EB',
-    borderRadius: 12,
-    height: 54,
-    flexDirection: 'row',
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.6)',
     justifyContent: 'center',
     alignItems: 'center',
+    paddingHorizontal: 24,
   },
-  googleIconImage: {
-    width: 20,
-    height: 20,
-    marginRight: 12,
+  modalCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 24,
+    padding: 28,
+    width: '100%',
+    maxWidth: 340,
+    alignItems: 'center',
+    elevation: 12,
+    shadowColor: '#000',
+    shadowOpacity: 0.22,
+    shadowRadius: 24,
+    shadowOffset: { width: 0, height: 8 },
   },
-  googleBtnText: {
-    color: '#111827',
+  modalIconBox: {
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    backgroundColor: '#FEE2E2',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  modalTitle: {
+    fontSize: 22,
+    fontWeight: '900',
+    color: '#1C2434',
+    marginBottom: 8,
+    textAlign: 'center',
+  },
+  modalSubtitle: {
+    fontSize: 14,
+    color: '#6B7280',
+    textAlign: 'center',
+    lineHeight: 20,
+    marginBottom: 24,
+  },
+  modalTryAgainBtn: {
+    width: '100%',
+    backgroundColor: '#F5A623',
+    borderRadius: 14,
+    paddingVertical: 14,
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  modalTryAgainText: {
+    color: '#FFFFFF',
     fontSize: 16,
+    fontWeight: '800',
+  },
+  modalResendBtn: {
+    paddingVertical: 10,
+    alignItems: 'center',
+  },
+  modalResendText: {
+    color: '#6B7280',
+    fontSize: 14,
     fontWeight: '700',
   },
 });

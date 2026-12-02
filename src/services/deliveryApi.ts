@@ -17,19 +17,36 @@ async function authFetch(
   });
   const text = await res.text();
   const json = text ? JSON.parse(text) : {};
-  if (!res.ok) throw new Error(json?.error || `Request failed: ${res.status}`);
+  if (!res.ok) throw new Error(json?.message || json?.error || `Request failed: ${res.status}`);
   return json;
 }
 
 // ─── Presence ────────────────────────────────────────────────────────────────
 
+export type DeliveryModeCoords = {
+  lat: number;
+  lng: number;
+  heading?: number;
+  speedKmph?: number;
+  accuracyMeters?: number;
+};
+
 export async function setDeliveryMode(
   idToken: string,
   mode: 'OFFLINE' | 'ONLINE_AVAILABLE' | 'ONLINE_BUSY' | 'PAUSED',
+  coords?: DeliveryModeCoords,
 ) {
+  const payload: Record<string, any> = { mode };
+  if (coords && Number.isFinite(coords.lat) && Number.isFinite(coords.lng)) {
+    payload.lat = coords.lat;
+    payload.lng = coords.lng;
+    if (coords.heading !== undefined) payload.heading = coords.heading;
+    if (coords.speedKmph !== undefined) payload.speedKmph = coords.speedKmph;
+    if (coords.accuracyMeters !== undefined) payload.accuracyMeters = coords.accuracyMeters;
+  }
   return authFetch('/api/delivery-partner/mode', idToken, {
     method: 'PATCH',
-    body: JSON.stringify({ mode }),
+    body: JSON.stringify(payload),
   });
 }
 
@@ -94,6 +111,16 @@ export async function completeDelivery(idToken: string, orderId: string, otp: st
   });
 }
 
+/**
+ * Generate dynamic UPI QR Code for COD orders (Digital COD)
+ * POST /api/payments/generate-qr/:orderId
+ */
+export async function generateOrderQR(idToken: string, orderId: string) {
+  return authFetch(`/api/payments/generate-qr/${orderId}`, idToken, {
+    method: 'POST',
+  });
+}
+
 export async function getOrderTracking(idToken: string, orderId: string) {
   return authFetch(`/api/orders/${orderId}/tracking`, idToken);
 }
@@ -113,10 +140,9 @@ export async function getWalletTransactions(idToken: string, page = 1) {
 export async function getMyAnalytics(idToken: string) {
   try {
     return await authFetch('/api/delivery-partner/analytics', idToken);
-  } catch {
-    // ⚠️ GET /api/delivery-partner/analytics not in pushed backend — falling back to wallet data
-    console.warn('[deliveryApi] GET /api/delivery-partner/analytics not available. Using wallet fallback.');
-    // Fallback: derive analytics from the wallet endpoint
+  } catch (err) {
+    console.warn('[deliveryApi] Analytics request error, attempting wallet fallback:', err);
+    // Fallback: derive analytics from the wallet endpoint if analytics fails
     const wallet = await authFetch('/api/delivery-partner/wallet', idToken);
     const meta = wallet.meta || {};
     const earn = wallet.earningsWallet || {};
