@@ -133,10 +133,10 @@ export function getCurrentFirebaseUserSnapshot(): FirebaseSnapshot {
   };
 }
 
-export async function getFreshFirebaseIdToken(): Promise<string> {
+export async function getFreshFirebaseIdToken(forceRefresh = false): Promise<string> {
   const currentUser = getCurrentUserOrThrow();
-  // ✅ This is the modular way:
-  return getIdToken(currentUser, true); 
+  // Modular getIdToken: defaults to false (fast in-memory cached token), passes true only when explicitly forced
+  return getIdToken(currentUser, forceRefresh); 
 }
 
 export async function signOutEverywhere(): Promise<void> {

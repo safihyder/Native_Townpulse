@@ -5,22 +5,30 @@ import {
 } from 'react-native';
 import { useToast } from '../../context/ToastContext';
 import {
-  acceptDispatch, completeDelivery, getDispatchFeed, updateLiveLocation,
+  acceptDispatch, completeDelivery, generateOrderQR, getDispatchFeed, updateLiveLocation,
   markArrivedAtCustomer, markArrivedAtPickup, markPickedUp, rejectDispatch,
   setDeliveryMode,
 } from '../../services/deliveryApi';
 import {
-  requestLocationPermission, checkLocationServicesEnabled, watchCurrentPosition,
+  requestLocationPermission, checkLocationServicesEnabled, getCurrentPosition, watchCurrentPosition,
 } from '../../services/locationService';
 import { getFcmToken } from '../../services/notificationService';
 import Geolocation from '@react-native-community/geolocation';
 import LeafletMap from '../../components/LeafletMap';
 
-import messaging from '@react-native-firebase/messaging';
+
 import { appConfig } from '../../config/appConfig';
 import { WarningIcon, PackageIcon, ClockIcon, LocationPinIcon, PhoneIcon, CheckCircleIcon, ArrowRightCircleIcon } from '../../components/SvgIcons';
 
-type Props = { idToken: string; partnerName: string; mode: Mode; setMode: (m: Mode) => void; activeOrder: any; setActiveOrder: (order: any) => void; };
+type Props = {
+  idToken: string;
+  partnerName: string;
+  mode: Mode;
+  setMode: (m: Mode) => void;
+  activeOrder: any;
+  setActiveOrder: (order: any) => void;
+  onNewDispatchArrived?: () => void;
+};
 type Mode = 'OFFLINE' | 'ONLINE_AVAILABLE' | 'ONLINE_BUSY' | 'PAUSED';
 
 const STAGE_LABELS: Record<string, string> = {
@@ -34,7 +42,7 @@ const STAGE_LABELS: Record<string, string> = {
 
 import { decodePolyline } from '../../utils/polyline';
 
-export function DeliveryHomeTab({ idToken, partnerName, mode, setMode, activeOrder, setActiveOrder }: Props) {
+export function DeliveryHomeTab({ idToken, partnerName, mode, setMode, activeOrder, setActiveOrder, onNewDispatchArrived }: Props) {
   const { showToast } = useToast();
   const [loading, setLoading] = useState(false);
   
@@ -48,6 +56,11 @@ export function DeliveryHomeTab({ idToken, partnerName, mode, setMode, activeOrd
   const [feed, setFeed] = useState<any[]>([]);
   const [otpModalVisible, setOtpModalVisible] = useState(false);
   const [otpValue, setOtpValue] = useState('');
+  const [paymentChoiceModalVisible, setPaymentChoiceModalVisible] = useState(false);
+  const [qrModalVisible, setQrModalVisible] = useState(false);
+  const [qrData, setQrData] = useState<{ qr_payload?: string; payment_amount?: number } | null>(null);
+  const [qrShowFull, setQrShowFull] = useState(false);
+  const [generatingQr, setGeneratingQr] = useState(false);
   const [locationError, setLocationError] = useState<string | null>(null);
   const [locationRetry, setLocationRetry] = useState(0);
   const pulseAnim = useRef(new Animated.Value(1)).current;
@@ -128,26 +141,41 @@ export function DeliveryHomeTab({ idToken, partnerName, mode, setMode, activeOrd
     if (mode === 'OFFLINE') return;
     try {
       const data = await getDispatchFeed(idToken);
-      if (data?.activeOrder && !activeOrder) {
-        setActiveOrder(data.activeOrder);
+      if (data?.activeOrder) {
+        if (!activeOrder || activeOrder.orderId !== data.activeOrder.orderId) {
+          setActiveOrder(data.activeOrder);
+        }
+      } else if (activeOrder) {
+        // Backend confirms no active order — clear stuck order from state
+        setActiveOrder(null);
       }
       
-      const newFeedArray = Array.isArray(data?.notifications) ? data.notifications : Array.isArray(data?.orders) ? data.orders : Array.isArray(data) ? data : [];
+      const rawFeedArray = Array.isArray(data?.notifications) ? data.notifications : Array.isArray(data?.orders) ? data.orders : Array.isArray(data) ? data : [];
+
+      // Filter out orders that are out of range (> 15 km or unreasonable distance)
+      const MAX_DISPATCH_RANGE_KM = 15;
+      const newFeedArray = rawFeedArray.filter((item: any) => {
+        const dist = Number(item.roadDistanceKm ?? item.distanceKm);
+        if (isNaN(dist)) return true;
+        return dist <= MAX_DISPATCH_RANGE_KM;
+      });
       
       // If the feed has more items than before, a new order just came in!
       setFeed(prevFeed => {
         if (newFeedArray.length > prevFeed.length && prevFeed.length > 0) {
           Vibration.vibrate([0, 500, 200, 500]);
           showToast({ type: 'info', title: 'New Order', body: 'A new delivery request just arrived!' });
+          onNewDispatchArrived?.();
         } else if (newFeedArray.length === 1 && prevFeed.length === 0 && !activeOrder && mode === 'ONLINE_AVAILABLE') {
           // Edge case: if they just went online and get an order immediately
           Vibration.vibrate([0, 500, 200, 500]);
           showToast({ type: 'info', title: 'New Order', body: 'A new delivery request is waiting!' });
+          onNewDispatchArrived?.();
         }
         return newFeedArray;
       });
     } catch { /* silent */ }
-  }, [idToken, mode, activeOrder, showToast]);
+  }, [idToken, mode, activeOrder, showToast, onNewDispatchArrived]);
 
   useEffect(() => {
     // ── Register FCM Token on Mount ──────────────────────────────
@@ -164,11 +192,12 @@ export function DeliveryHomeTab({ idToken, partnerName, mode, setMode, activeOrd
     fetchFeed();
     const interval = setInterval(fetchFeed, 15000);
 
-    // Listen for incoming FCM notifications and instantly refresh feed
-    const unsubscribe = messaging().onMessage(async (remoteMessage) => {
-      console.log('FCM Received in Foreground (Delivery):', remoteMessage);
+    // Listen for dispatch events from the centralized FCM handler (no duplicate onMessage)
+    const { DeviceEventEmitter } = require('react-native');
+    const dispatchSub = DeviceEventEmitter.addListener('tp:new_dispatch', () => {
       Vibration.vibrate([0, 500, 200, 500]);
       showToast({ type: 'info', title: 'New Order', body: 'A new delivery request just arrived!' });
+      onNewDispatchArrived?.();
       fetchFeed();
     });
 
@@ -193,6 +222,7 @@ export function DeliveryHomeTab({ idToken, partnerName, mode, setMode, activeOrd
           console.log('[Socket.IO] Received incoming dispatch! Refreshing feed...');
           Vibration.vibrate([0, 500, 200, 500]);
           showToast({ type: 'info', title: 'New Order', body: 'A new delivery request just arrived!' });
+          onNewDispatchArrived?.();
           fetchFeed();
         });
       } catch (err) {
@@ -204,7 +234,7 @@ export function DeliveryHomeTab({ idToken, partnerName, mode, setMode, activeOrd
 
     return () => {
       clearInterval(interval);
-      unsubscribe();
+      dispatchSub.remove();
       socketIo?.disconnect();
     };
   }, [fetchFeed, mode]);
@@ -246,14 +276,33 @@ export function DeliveryHomeTab({ idToken, partnerName, mode, setMode, activeOrd
         return;
       }
 
-      // STEP 3: Go online
+      // STEP 3: Require live GPS coordinates and go online
       setLoading(true);
       try {
-        await setDeliveryMode(idToken, 'ONLINE_AVAILABLE');
+        const liveCoords = await getCurrentPosition().catch(() => null);
+        if (!liveCoords) {
+          setLoading(false);
+          setLocationError('Unable to lock onto your GPS location. Please enable Location Services and try again.');
+          showToast({
+            type: 'error',
+            title: 'GPS Required',
+            body: 'Live GPS coordinates are required to go online. Please enable GPS and try again.',
+          });
+          return;
+        }
+        await setDeliveryMode(idToken, 'ONLINE_AVAILABLE', {
+          lat: liveCoords.latitude,
+          lng: liveCoords.longitude,
+        });
         setMode('ONLINE_AVAILABLE');
         setLocationError(null);
         gpsErrorCountRef.current = 0;
-      } catch (e: any) { showToast({ type: 'error', title: 'Error', body: e.message }); }
+      } catch (e: any) {
+      showToast({ type: 'error', title: 'Error', body: e.message });
+      if (e.message?.toLowerCase().includes('not assigned') || e.message?.toLowerCase().includes('not found')) {
+        setActiveOrder(null);
+      }
+    }
       finally { setLoading(false); }
     } else {
       // Going offline
@@ -264,7 +313,12 @@ export function DeliveryHomeTab({ idToken, partnerName, mode, setMode, activeOrd
         setFeed([]);
         setActiveOrder(null);
         setLocationError(null);
-      } catch (e: any) { showToast({ type: 'error', title: 'Error', body: e.message }); }
+      } catch (e: any) {
+      showToast({ type: 'error', title: 'Error', body: e.message });
+      if (e.message?.toLowerCase().includes('not assigned') || e.message?.toLowerCase().includes('not found')) {
+        setActiveOrder(null);
+      }
+    }
       finally { setLoading(false); }
     }
   };
@@ -272,11 +326,20 @@ export function DeliveryHomeTab({ idToken, partnerName, mode, setMode, activeOrd
   const handleAccept = async (orderId: string) => {
     setLoading(true);
     try {
+      const liveCoords = await getCurrentPosition().catch(() => null);
+      if (liveCoords) {
+        await updateLiveLocation(idToken, liveCoords.latitude, liveCoords.longitude).catch(() => {});
+      }
       await acceptDispatch(idToken, orderId);
       // Immediately fetch feed to get the activeOrder with populated customer info
       await fetchFeed();
       setFeed([]);
-    } catch (e: any) { showToast({ type: 'error', title: 'Error', body: e.message }); }
+    } catch (e: any) {
+      showToast({ type: 'error', title: 'Error', body: e.message });
+      if (e.message?.toLowerCase().includes('not assigned') || e.message?.toLowerCase().includes('not found')) {
+        setActiveOrder(null);
+      }
+    }
     finally { setLoading(false); }
   };
 
@@ -301,12 +364,22 @@ export function DeliveryHomeTab({ idToken, partnerName, mode, setMode, activeOrd
         await markArrivedAtCustomer(idToken, id);
         setActiveOrder((o: any) => ({ ...o, stage: 'AT_CUSTOMER' }));
       } else if (stage === 'AT_CUSTOMER') {
-        setOtpValue('');
-        setOtpModalVisible(true);
+        const isCod = activeOrder.payment?.mode === 'CASH' || activeOrder.paymentMode === 'CASH' || (activeOrder.payment && activeOrder.payment.status !== 'PAID');
+        if (isCod) {
+          setPaymentChoiceModalVisible(true);
+        } else {
+          setOtpValue('');
+          setOtpModalVisible(true);
+        }
         setLoading(false);
         return;
       }
-    } catch (e: any) { showToast({ type: 'error', title: 'Error', body: e.message }); }
+    } catch (e: any) {
+      showToast({ type: 'error', title: 'Error', body: e.message });
+      if (e.message?.toLowerCase().includes('not assigned') || e.message?.toLowerCase().includes('not found')) {
+        setActiveOrder(null);
+      }
+    }
     finally { setLoading(false); }
   };
 
@@ -317,24 +390,42 @@ export function DeliveryHomeTab({ idToken, partnerName, mode, setMode, activeOrd
     const stage = activeOrder.stage || 'ASSIGNED';
     const isHeadingToCustomer = stage === 'TO_CUSTOMER' || stage === 'AT_CUSTOMER';
 
-    const destination = isHeadingToCustomer
-      ? activeOrder?.fulfillment?.address?.coordinates
-      : activeOrder?.fulfillment?.pickup?.coordinates;
+    const normalizeCoord = (c: any): { lat: number; lng: number } | undefined => {
+      if (!c) return undefined;
+      const lat = c.lat ?? c.latitude;
+      const lng = c.lng ?? c.longitude;
+      if (typeof lat === 'number' && typeof lng === 'number' && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180 && (lat !== 0 || lng !== 0)) {
+        return { lat, lng };
+      }
+      return undefined;
+    };
+
+    const pickup = normalizeCoord(activeOrder?.fulfillment?.pickup?.coordinates);
+    const dropoff = normalizeCoord(activeOrder?.fulfillment?.address?.coordinates);
+    const destination = isHeadingToCustomer ? dropoff : pickup;
 
     const stages = ['ASSIGNED', 'TO_PICKUP', 'AT_PICKUP', 'TO_CUSTOMER', 'AT_CUSTOMER'];
     const currentStageIdx = stages.indexOf(activeOrder.stage);
 
     return (
       <View style={{ flex: 1 }}>
-        {/* Full-screen Leaflet Map */}
+        {/* Full-screen Leaflet Map with sanitized coordinates */}
         <LeafletMap
           partnerCoords={partnerCoords}
           partnerHeading={partnerHeading}
-          pickupCoords={activeOrder?.fulfillment?.pickup?.coordinates}
-          dropoffCoords={isHeadingToCustomer ? activeOrder?.fulfillment?.address?.coordinates : undefined}
-          routeOrigin={partnerCoords ? { lat: partnerCoords.latitude, lng: partnerCoords.longitude } : activeOrder?.fulfillment?.pickup?.coordinates}
+          pickupCoords={pickup}
+          dropoffCoords={dropoff}
+          routeOrigin={partnerCoords ? { lat: partnerCoords.latitude, lng: partnerCoords.longitude } : pickup}
           routeDestination={destination}
-          polylinePoints={[]}
+          polylinePoints={
+            pickup && destination
+              ? [
+                  partnerCoords ? { latitude: partnerCoords.latitude, longitude: partnerCoords.longitude } : { latitude: pickup.lat, longitude: pickup.lng },
+                  { latitude: destination.lat, longitude: destination.lng },
+                ]
+              : []
+          }
+          bottomPadding={280}
         />
 
         {/* LIVE badge top-left */}
@@ -454,12 +545,180 @@ export function DeliveryHomeTab({ idToken, partnerName, mode, setMode, activeOrd
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 {activeOrder.stage === 'AT_CUSTOMER' ? <CheckCircleIcon size={20} color="#FFF" /> : <ArrowRightCircleIcon size={20} color="#FFF" />}
                 <Text style={mapStyles.actionBtnText}>
-                  {activeOrder.stage === 'AT_CUSTOMER' ? 'Complete Delivery (OTP)' : 'Next Step'}
+                  {activeOrder.stage === 'AT_CUSTOMER'
+                    ? ((activeOrder.payment?.mode === 'CASH' || activeOrder.paymentMode === 'CASH' || (activeOrder.payment && activeOrder.payment.status !== 'PAID'))
+                        ? `Collect ₹${activeOrder.pricing?.grandTotal || activeOrder.totalAmount || 0} & Complete`
+                        : 'Complete Delivery (OTP)')
+                    : 'Next Step'}
                 </Text>
               </View>
             )}
           </TouchableOpacity>
         </View>
+
+        {/* COD Payment Choice Modal */}
+        <Modal visible={paymentChoiceModalVisible} transparent animationType="slide">
+          <View style={mapStyles.otpOverlay}>
+            <View style={mapStyles.choiceCard}>
+              <View style={mapStyles.choiceBadge}>
+                <Text style={mapStyles.choiceBadgeText}>CASH ON DELIVERY</Text>
+              </View>
+              <Text style={mapStyles.choiceAmount}>
+                ₹{activeOrder?.pricing?.grandTotal || activeOrder?.totalAmount || 0}
+              </Text>
+              <Text style={mapStyles.choiceSubtitle}>Choose how the customer is paying:</Text>
+
+              {/* Option 1: Cash Payment */}
+              <TouchableOpacity
+                style={mapStyles.choiceOptionCash}
+                activeOpacity={0.8}
+                onPress={() => {
+                  setPaymentChoiceModalVisible(false);
+                  setOtpValue('');
+                  setOtpModalVisible(true);
+                }}
+              >
+                <View style={mapStyles.choiceIconCircleCash}>
+                  <Text style={{ fontSize: 24 }}>💵</Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={mapStyles.choiceOptionTitle}>Cash</Text>
+                  <Text style={mapStyles.choiceOptionDesc}>Customer paid cash in hand. Proceed to OTP.</Text>
+                </View>
+                <Text style={mapStyles.choiceArrow}>➔</Text>
+              </TouchableOpacity>
+
+              {/* Option 2: Online UPI QR */}
+              <TouchableOpacity
+                style={mapStyles.choiceOptionOnline}
+                activeOpacity={0.8}
+                disabled={generatingQr}
+                onPress={async () => {
+                  setGeneratingQr(true);
+                  try {
+                    const res: any = await generateOrderQR(idToken, activeOrder.orderId);
+                    setQrData(res);
+                    setPaymentChoiceModalVisible(false);
+                    setQrModalVisible(true);
+                  } catch (err: any) {
+                    showToast({
+                      type: 'error',
+                      title: 'QR Code Failed',
+                      body: err.message || 'Could not generate dynamic QR. Please collect Cash.',
+                    });
+                  } finally {
+                    setGeneratingQr(false);
+                  }
+                }}
+              >
+                <View style={mapStyles.choiceIconCircleOnline}>
+                  {generatingQr ? (
+                    <ActivityIndicator color="#1D4ED8" size="small" />
+                  ) : (
+                    <Text style={{ fontSize: 24 }}>📱</Text>
+                  )}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={mapStyles.choiceOptionTitleOnline}>Online Payment (UPI QR)</Text>
+                  <Text style={mapStyles.choiceOptionDesc}>Show QR code for GPay, PhonePe, Paytm</Text>
+                </View>
+                <Text style={mapStyles.choiceArrowOnline}>➔</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={mapStyles.choiceCancelBtn}
+                onPress={() => setPaymentChoiceModalVisible(false)}
+              >
+                <Text style={mapStyles.choiceCancelText}>Cancel</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </Modal>
+
+        {/* Dynamic UPI QR Modal */}
+        <Modal visible={qrModalVisible} transparent animationType="fade">
+          <View style={mapStyles.otpOverlay}>
+            <View style={mapStyles.qrCard}>
+              <View style={mapStyles.qrHeader}>
+                <Text style={mapStyles.qrTitle}>Scan & Pay via UPI</Text>
+                <Text style={mapStyles.qrSubtitle}>Show this QR code to the customer</Text>
+              </View>
+
+              <View style={mapStyles.qrAmountPill}>
+                <Text style={mapStyles.qrAmountLabel}>Payable Amount:</Text>
+                <Text style={mapStyles.qrAmountVal}>
+                  ₹{qrData?.payment_amount || activeOrder?.pricing?.grandTotal || 0}
+                </Text>
+              </View>
+
+              {/* QR Image Box — Focused exclusively on the scannable QR Code */}
+              <View style={mapStyles.qrBox}>
+                {qrData?.qr_payload ? (
+                  <View style={mapStyles.qrCropper}>
+                    <Image
+                      source={{ uri: qrData.qr_payload }}
+                      style={qrShowFull ? mapStyles.qrImageFull : mapStyles.qrImageCropped}
+                      resizeMode={qrShowFull ? 'contain' : 'cover'}
+                    />
+                  </View>
+                ) : (
+                  <View style={{ alignItems: 'center', justifyContent: 'center', height: 240 }}>
+                    <ActivityIndicator size="large" color="#F5A623" />
+                    <Text style={{ marginTop: 8, color: '#6B7280', fontSize: 13 }}>Loading QR code...</Text>
+                  </View>
+                )}
+              </View>
+
+              {/* Toggle to view full promotional banner if desired */}
+              {qrData?.qr_payload ? (
+                <TouchableOpacity
+                  onPress={() => setQrShowFull(!qrShowFull)}
+                  style={mapStyles.qrToggleBtn}
+                  activeOpacity={0.7}
+                >
+                  <Text style={mapStyles.qrToggleText}>
+                    {qrShowFull ? '🔍 Focus on QR Code' : '📄 View Full Poster'}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+
+              <View style={mapStyles.upiLogosRow}>
+                <Text style={mapStyles.upiSupportText}>Google Pay  •  PhonePe  •  Paytm  •  BHIM</Text>
+              </View>
+
+              {/* Action Buttons */}
+              <TouchableOpacity
+                style={mapStyles.qrPaidBtn}
+                onPress={() => {
+                  setQrModalVisible(false);
+                  setOtpValue('');
+                  setOtpModalVisible(true);
+                }}
+              >
+                <CheckCircleIcon size={20} color="#FFF" />
+                <Text style={mapStyles.qrPaidBtnText}>Payment Received — Enter OTP</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={mapStyles.qrSwitchCashBtn}
+                onPress={() => {
+                  setQrModalVisible(false);
+                  setOtpValue('');
+                  setOtpModalVisible(true);
+                }}
+              >
+                <Text style={mapStyles.qrSwitchCashText}>Switch to Cash Payment</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={{ paddingVertical: 10, alignItems: 'center' }}
+                onPress={() => setQrModalVisible(false)}
+              >
+                <Text style={{ color: '#6B7280', fontSize: 13, fontWeight: '600' }}>Close QR</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </Modal>
 
         {/* OTP Modal */}
         <Modal visible={otpModalVisible} transparent animationType="slide">
@@ -769,4 +1028,91 @@ const mapStyles = StyleSheet.create({
   mapBtn: { backgroundColor: '#DCFCE7', width: 36, height: 36, borderRadius: 10, justifyContent: 'center', alignItems: 'center' },
   callBtn: { backgroundColor: '#DBEAFE', paddingHorizontal: 16, height: 36, borderRadius: 10, flexDirection: 'row', alignItems: 'center', gap: 6 },
   callBtnText: { color: '#2563EB', fontWeight: '700', fontSize: 13 },
+  choiceCard: {
+    backgroundColor: '#FFFFFF', borderRadius: 24, padding: 24, width: '90%',
+    elevation: 12, shadowColor: '#000', shadowOpacity: 0.18, shadowRadius: 24,
+    shadowOffset: { width: 0, height: 8 }, alignItems: 'center',
+  },
+  choiceBadge: {
+    backgroundColor: '#FEF3C7', paddingHorizontal: 12, paddingVertical: 4,
+    borderRadius: 8, marginBottom: 8,
+  },
+  choiceBadgeText: { color: '#B45309', fontWeight: '800', fontSize: 11, letterSpacing: 0.5 },
+  choiceAmount: { fontSize: 32, fontWeight: '900', color: '#1C2434', marginBottom: 4 },
+  choiceSubtitle: { fontSize: 13, color: '#6B7280', textAlign: 'center', marginBottom: 20 },
+  choiceOptionCash: {
+    width: '100%', flexDirection: 'row', alignItems: 'center', backgroundColor: '#F0FDF4',
+    borderWidth: 1.5, borderColor: '#86EFAC', borderRadius: 16, padding: 16, marginBottom: 12,
+  },
+  choiceIconCircleCash: {
+    width: 44, height: 44, borderRadius: 22, backgroundColor: '#DCFCE7',
+    alignItems: 'center', justifyContent: 'center', marginRight: 12,
+  },
+  choiceOptionTitle: { fontSize: 16, fontWeight: '800', color: '#15803D', marginBottom: 2 },
+  choiceOptionDesc: { fontSize: 12, color: '#4B5563', fontWeight: '500' },
+  choiceArrow: { fontSize: 18, color: '#15803D', fontWeight: '800' },
+  choiceOptionOnline: {
+    width: '100%', flexDirection: 'row', alignItems: 'center', backgroundColor: '#EFF6FF',
+    borderWidth: 1.5, borderColor: '#93C5FD', borderRadius: 16, padding: 16, marginBottom: 16,
+  },
+  choiceIconCircleOnline: {
+    width: 44, height: 44, borderRadius: 22, backgroundColor: '#DBEAFE',
+    alignItems: 'center', justifyContent: 'center', marginRight: 12,
+  },
+  choiceOptionTitleOnline: { fontSize: 16, fontWeight: '800', color: '#1D4ED8', marginBottom: 2 },
+  choiceArrowOnline: { fontSize: 18, color: '#1D4ED8', fontWeight: '800' },
+  choiceCancelBtn: { paddingVertical: 10, width: '100%', alignItems: 'center' },
+  choiceCancelText: { color: '#6B7280', fontSize: 14, fontWeight: '700' },
+
+  qrCard: {
+    backgroundColor: '#FFFFFF', borderRadius: 24, padding: 24, width: '90%',
+    elevation: 12, shadowColor: '#000', shadowOpacity: 0.2, shadowRadius: 24,
+    shadowOffset: { width: 0, height: 8 }, alignItems: 'center',
+  },
+  qrHeader: { alignItems: 'center', marginBottom: 14 },
+  qrTitle: { fontSize: 20, fontWeight: '900', color: '#1C2434', marginBottom: 2 },
+  qrSubtitle: { fontSize: 13, color: '#6B7280', textAlign: 'center' },
+  qrAmountPill: {
+    flexDirection: 'row', alignItems: 'center', backgroundColor: '#FEF3C7',
+    paddingHorizontal: 16, paddingVertical: 8, borderRadius: 20, marginBottom: 16, gap: 6,
+  },
+  qrAmountLabel: { fontSize: 13, color: '#92400E', fontWeight: '600' },
+  qrAmountVal: { fontSize: 18, color: '#92400E', fontWeight: '900' },
+  qrBox: {
+    width: 260, height: 280, backgroundColor: '#FFFFFF', borderRadius: 20,
+    borderWidth: 2, borderColor: '#E2E8F0',
+    alignItems: 'center', justifyContent: 'center', marginBottom: 8,
+    elevation: 4, shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 10,
+    overflow: 'hidden',
+  },
+  qrCropper: {
+    width: 260, height: 280, overflow: 'hidden',
+    alignItems: 'center', justifyContent: 'center',
+    backgroundColor: '#FFFFFF', position: 'relative',
+  },
+  qrImageCropped: {
+    width: 415, height: 840,
+    position: 'absolute', top: -308, left: -79,
+  },
+  qrImageFull: {
+    width: 250, height: 260, borderRadius: 8,
+  },
+  qrToggleBtn: {
+    paddingVertical: 4, paddingHorizontal: 12, marginBottom: 12,
+  },
+  qrToggleText: {
+    fontSize: 12, color: '#2563EB', fontWeight: '700',
+  },
+  upiLogosRow: { marginBottom: 18 },
+  upiSupportText: { fontSize: 11, fontWeight: '700', color: '#9CA3AF', letterSpacing: 0.5 },
+  qrPaidBtn: {
+    width: '100%', backgroundColor: '#22C55E', borderRadius: 14, padding: 14,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginBottom: 10,
+  },
+  qrPaidBtnText: { color: '#FFF', fontSize: 15, fontWeight: '800' },
+  qrSwitchCashBtn: {
+    width: '100%', backgroundColor: '#F3F4F6', borderRadius: 14, padding: 12,
+    alignItems: 'center', marginBottom: 6,
+  },
+  qrSwitchCashText: { color: '#374151', fontSize: 13, fontWeight: '700' },
 });

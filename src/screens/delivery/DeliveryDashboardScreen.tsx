@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
-import { SafeAreaView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeTopSpacer } from '../../components/SafeTopSpacer';
 import type { SyncedTownPulseSession } from '../../services/backendAuth';
 import { getFreshFirebaseIdToken } from '../../services/firebaseAuth';
 import { DeliveryHomeTab } from './DeliveryHomeTab';
@@ -58,7 +60,7 @@ export function DeliveryDashboardScreen({ session, onSignOut }: Props) {
     return () => clearInterval(interval);
   }, []);
 
-  const renderTab = () => {
+  const renderTabs = () => {
     if (tokenLoading || !token) {
       return (
         <View style={styles.loading}>
@@ -67,15 +69,28 @@ export function DeliveryDashboardScreen({ session, onSignOut }: Props) {
       );
     }
 
-    switch (activeTab) {
-      case 'home':
-        return <DeliveryHomeTab idToken={token} partnerName={session.user.name} mode={mode} setMode={setMode} activeOrder={activeOrder} setActiveOrder={setActiveOrder} />;
-      case 'wallet':
-        return <DeliveryWalletTab idToken={token} />;
-      case 'analytics':
-        return <DeliveryAnalyticsTab idToken={token} />;
-      case 'settings':
-        return (
+    return (
+      <View style={{ flex: 1 }}>
+        <View style={[styles.tabContainer, activeTab !== 'home' && styles.hiddenTab]}>
+          <DeliveryHomeTab
+            idToken={token}
+            partnerName={session.user.name}
+            mode={mode}
+            setMode={setMode}
+            activeOrder={activeOrder}
+            setActiveOrder={setActiveOrder}
+            onNewDispatchArrived={() => {
+              setActiveTab('home');
+            }}
+          />
+        </View>
+        <View style={[styles.tabContainer, activeTab !== 'wallet' && styles.hiddenTab]}>
+          <DeliveryWalletTab idToken={token} />
+        </View>
+        <View style={[styles.tabContainer, activeTab !== 'analytics' && styles.hiddenTab]}>
+          <DeliveryAnalyticsTab idToken={token} />
+        </View>
+        <View style={[styles.tabContainer, activeTab !== 'settings' && styles.hiddenTab]}>
           <DeliverySettingsTab
             idToken={token}
             partnerName={session.user.name}
@@ -84,22 +99,29 @@ export function DeliveryDashboardScreen({ session, onSignOut }: Props) {
             mode={mode}
             setMode={setMode}
           />
-        );
-    }
+        </View>
+      </View>
+    );
   };
 
   return (
-    <SafeAreaView style={styles.root}>
+    <SafeAreaView edges={['bottom']} style={styles.root}>
+      <SafeTopSpacer />
       {/* Top Bar */}
       <View style={styles.topBar}>
-        <Text style={styles.brandName}>TownPulse</Text>
+        <Image
+          source={require('../../assets/images/townpulse_logo.png')}
+          style={styles.brandLogo}
+          resizeMode="contain"
+        />
+        <Text style={styles.brandName} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>TownPulse</Text>
         <View style={styles.brandBadge}>
           <Text style={styles.brandSub}>Delivery</Text>
         </View>
       </View>
 
       {/* Tab Content */}
-      <View style={styles.content}>{renderTab()}</View>
+      <View style={styles.content}>{renderTabs()}</View>
 
       {/* Bottom Nav */}
       <View style={styles.bottomNav}>
@@ -135,6 +157,7 @@ const styles = StyleSheet.create({
     borderBottomColor: '#F3F4F6',
     gap: 10,
   },
+  brandLogo: { width: 34, height: 34, borderRadius: 8 },
   brandName: { color: '#1C2434', fontSize: 20, fontWeight: '900', letterSpacing: 0.5 },
   brandBadge: {
     backgroundColor: '#F3F4F6',
@@ -148,6 +171,8 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   content: { flex: 1 },
+  tabContainer: { flex: 1 },
+  hiddenTab: { display: 'none' },
   loading: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   loadingText: { color: '#9CA3AF', fontSize: 15 },
   bottomNav: {

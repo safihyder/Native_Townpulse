@@ -11,30 +11,73 @@ import notifee, { AndroidImportance, AndroidCategory } from '@notifee/react-nati
 /**
  * FCM Background Message Handler
  * This runs even when the app is completely CLOSED/KILLED.
- * Android calls this headless JS task when an FCM message arrives.
+ *
+ * RULES:
+ * 1. If `remoteMessage.notification` exists, the OS already displays it natively.
+ *    DO NOT call notifee.displayNotification() — that causes double display.
+ * 2. For data-only messages, gate on `data.type` to pick the correct channel.
+ * 3. Never hardcode "New Order" for all message types.
  */
 messaging().setBackgroundMessageHandler(async remoteMessage => {
-  const title = remoteMessage.notification?.title || remoteMessage.data?.title || '🟢 New Order!';
-  const body = remoteMessage.notification?.body || remoteMessage.data?.body || 'A new order has arrived. Please accept it!';
+  console.log('[FCM Background] Message received:', JSON.stringify(remoteMessage));
 
-  const channelId = await notifee.createChannel({
-    id: 'townpulse_orders_bg',
-    name: 'New Orders',
-    importance: AndroidImportance.HIGH,
-    sound: 'default',
-    vibration: true,
-  });
+  const { data, notification } = remoteMessage;
+  const messageType = data?.type;
 
-  await notifee.displayNotification({
-    title,
-    body,
-    android: {
-      channelId,
+  // RULE 1: If FCM notification block exists, the OS renders it natively. STOP.
+  if (notification) {
+    console.log('[FCM Background] OS natively displaying:', notification.title);
+    return;
+  }
+
+  // RULE 2: For data-only payloads, handle by type
+  const isOrderType =
+    messageType === 'NEW_ORDER_RECEIVED' ||
+    messageType === 'DELIVERY_REQUEST_ASSIGNED';
+
+  if (isOrderType) {
+    // High-priority order channel
+    const channelId = await notifee.createChannel({
+      id: 'townpulse_orders_bg',
+      name: 'Order Alerts',
       importance: AndroidImportance.HIGH,
-      category: AndroidCategory.ALARM,
-      pressAction: { id: 'default' },
-    },
-  });
+      sound: 'default',
+      vibration: true,
+      vibrationPattern: [300, 500, 300, 500],
+    });
+
+    await notifee.displayNotification({
+      title: data?.title || '🟢 New Order!',
+      body: data?.body || 'A new order has arrived. Please accept it!',
+      data: data || {},
+      android: {
+        channelId,
+        importance: AndroidImportance.HIGH,
+        category: AndroidCategory.ALARM,
+        pressAction: { id: 'default' },
+      },
+    });
+  } else {
+    // General channel for broadcasts, cancellations, updates, etc.
+    const channelId = await notifee.createChannel({
+      id: 'townpulse_general',
+      name: 'General Updates',
+      importance: AndroidImportance.DEFAULT,
+      sound: 'default',
+      vibration: true,
+    });
+
+    await notifee.displayNotification({
+      title: data?.title || 'TownPulse',
+      body: data?.body || '',
+      data: data || {},
+      android: {
+        channelId,
+        importance: AndroidImportance.DEFAULT,
+        pressAction: { id: 'default' },
+      },
+    });
+  }
 });
 
 AppRegistry.registerComponent(appName, () => App);

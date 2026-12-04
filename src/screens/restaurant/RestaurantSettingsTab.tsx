@@ -34,6 +34,9 @@ export function RestaurantSettingsTab({ restaurant, setRestaurant, isRestaurantO
   const [isEditing, setIsEditing] = useState(false);
   const [editDesc, setEditDesc] = useState(restaurant?.description || '');
   const [editName, setEditName] = useState(restaurant?.name || '');
+  const [editLine1, setEditLine1] = useState(restaurant?.address?.line1 || restaurant?.address?.street || '');
+  const [editCity, setEditCity] = useState(restaurant?.address?.city || '');
+  const [editPincode, setEditPincode] = useState(restaurant?.address?.pincode || '');
   const [stagedBanners, setStagedBanners] = useState<StagedAsset[]>([]);
   const [stagedLogo, setStagedLogo] = useState<StagedAsset | null>(null);
   const [isSaving, setIsSaving] = useState(false);
@@ -69,11 +72,28 @@ export function RestaurantSettingsTab({ restaurant, setRestaurant, isRestaurantO
   const getDaysInMonth = (y: number, m: number) => new Date(y, m + 1, 0).getDate();
   const getFirstDayOfWeek = (y: number, m: number) => new Date(y, m, 1).getDay();
 
+  const getSafeAddress = (overrides?: Partial<{ line1: string; city: string; pincode: string }>) => {
+    const a = restaurant?.address || {};
+    const c = a?.coordinates || {};
+    const lat = typeof c?.lat === 'number' && !isNaN(c.lat) ? c.lat : (typeof a?.lat === 'number' && !isNaN(a.lat) ? a.lat : 12.9716);
+    const lng = typeof c?.lng === 'number' && !isNaN(c.lng) ? c.lng : (typeof a?.lng === 'number' && !isNaN(a.lng) ? a.lng : 77.5946);
+    return {
+      line1: overrides?.line1?.trim() || a?.line1 || a?.street || 'Main Street',
+      city: overrides?.city?.trim() || a?.city || 'TownPulse City',
+      pincode: (overrides?.pincode?.trim() && overrides.pincode.trim().length >= 4) ? overrides.pincode.trim() : (a?.pincode && String(a.pincode).trim().length >= 4 ? String(a.pincode).trim() : '110001'),
+      coordinates: { lat, lng },
+    };
+  };
+
   const patchRestaurant = async (payload: any) => {
+    const fullPayload = {
+      address: getSafeAddress(),
+      ...payload,
+    };
     const json = await apiFetch(`/api/restaurants/${restaurant.restaurantId}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(fullPayload),
     });
     setRestaurant(json.restaurant);
     setManualClosed(isManualClosedValid(json.restaurant.manualStatus));
@@ -157,12 +177,19 @@ export function RestaurantSettingsTab({ restaurant, setRestaurant, isRestaurantO
   };
 
   const handleRemoveBannerImage = async (imageUrl: string) => {
-    Alert.alert(
-      '⚠️ API Not Available',
-      'PATCH /api/restaurants/:id/banner/remove is not available in the pushed backend.\n\nPurpose: Removes a specific banner image from the restaurant profile.\n\nUsed by: RestaurantSettingsTab',
-      [{ text: 'OK' }]
-    );
-    return;
+    try {
+      const res = await apiFetch(`/api/restaurants/${restaurant.restaurantId}/banner/remove`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imageUrl }),
+      });
+      if (res.success && res.restaurant) {
+        setRestaurant(res.restaurant);
+        showToast({ type: 'success', title: 'Banner Removed', body: 'Banner image has been removed.' });
+      }
+    } catch (err: any) {
+      showToast({ type: 'error', title: 'Error', body: err?.message || 'Failed to remove banner' });
+    }
   };
 
   const pickBannersLocally = async () => {
@@ -209,13 +236,25 @@ export function RestaurantSettingsTab({ restaurant, setRestaurant, isRestaurantO
         setStagedBanners([]);
       }
       setUploadProgress({ active: false, pct: 0 });
+      const fullPayload = {
+        name: editName,
+        description: editDesc,
+        address: getSafeAddress({
+          line1: editLine1,
+          city: editCity,
+          pincode: editPincode,
+        }),
+      };
       const res = await fetch(`${appConfig.apiBaseUrl}/api/restaurants/${restaurant.restaurantId}`, {
-        method: 'PATCH', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: editName, description: editDesc }),
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(fullPayload),
       });
-      const json = await res.json();
-      if (!res.ok) throw new Error(json.message);
-      setRestaurant((prev: any) => prev ? { ...prev, name: json.restaurant.name, description: json.restaurant.description } : prev);
+      const text = await res.text();
+      let json: any = null;
+      try { json = JSON.parse(text); } catch { /* not json */ }
+      if (!res.ok) throw new Error(json?.message || json?.error || `Server error (${res.status})`);
+      setRestaurant((prev: any) => prev ? { ...prev, ...json.restaurant } : prev);
       setIsEditing(false);
       showToast({ type: 'success', title: 'Saved', body: 'Restaurant profile updated!' });
     } catch (err: any) {
@@ -266,7 +305,14 @@ export function RestaurantSettingsTab({ restaurant, setRestaurant, isRestaurantO
                 <Text style={s.profileDesc}>{restaurant?.description || 'No description set.'}</Text>
               </View>
             </View>
-            <Pressable onPress={() => { setIsEditing(true); setEditName(restaurant?.name || ''); setEditDesc(restaurant?.description || ''); }} style={s.editPill}>
+            <Pressable onPress={() => {
+              setIsEditing(true);
+              setEditName(restaurant?.name || '');
+              setEditDesc(restaurant?.description || '');
+              setEditLine1(restaurant?.address?.line1 || restaurant?.address?.street || '');
+              setEditCity(restaurant?.address?.city || '');
+              setEditPincode(restaurant?.address?.pincode || '');
+            }} style={s.editPill}>
               <Text style={s.editPillText}>Edit Details & Photos</Text>
             </Pressable>
           </View>
@@ -276,6 +322,20 @@ export function RestaurantSettingsTab({ restaurant, setRestaurant, isRestaurantO
             <TextInput style={s.input} value={editName} onChangeText={setEditName} />
             <Text style={s.label}>Description</Text>
             <TextInput style={[s.input, { minHeight: 70, textAlignVertical: 'top' }]} value={editDesc} onChangeText={setEditDesc} multiline />
+
+            <Text style={[s.label, { marginTop: 12 }]}>Street Address</Text>
+            <TextInput style={s.input} value={editLine1} onChangeText={setEditLine1} placeholder="e.g. 123 Main Market" placeholderTextColor="#CCC" />
+
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 8 }}>
+              <View style={{ flex: 1 }}>
+                <Text style={s.label}>City</Text>
+                <TextInput style={s.input} value={editCity} onChangeText={setEditCity} placeholder="e.g. Delhi" placeholderTextColor="#CCC" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={s.label}>Pincode</Text>
+                <TextInput style={s.input} value={editPincode} onChangeText={setEditPincode} placeholder="e.g. 110001" placeholderTextColor="#CCC" keyboardType="numeric" />
+              </View>
+            </View>
 
             <Text style={[s.label, { marginTop: 16 }]}>Logo</Text>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 8 }}>

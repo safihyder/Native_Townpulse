@@ -18,6 +18,8 @@ import {
   getRecentSearches,
   warmCache,
 } from '../../services/searchCache';
+import { searchRestaurants, searchItems } from '../../services/userApi';
+import { useCart } from '../../context/CartContext';
 import { theme } from '../../theme/tokens';
 import { SearchIcon, ClockIcon } from '../../components/SvgIcons';
 
@@ -80,6 +82,7 @@ function TabButton({
 
 // ── Component ──────────────────────────────────────────────────────────────────
 export default function SearchScreen({ onClose, onSelectRestaurant }: Props) {
+  const { cart } = useCart();
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState<FilterTab>('All');
   const [results, setResults] = useState<SearchResult[]>([]);
@@ -101,26 +104,120 @@ export default function SearchScreen({ onClose, onSelectRestaurant }: Props) {
     setTimeout(() => inputRef.current?.focus(), 160);
   }, []);
 
+  const deliveryLat = cart.deliveryAddress?.coordinates?.lat ?? cart.deliveryAddress?.lat;
+  const deliveryLng = cart.deliveryAddress?.coordinates?.lng ?? cart.deliveryAddress?.lng;
+  const deliveryCoords =
+    deliveryLat != null && deliveryLng != null
+      ? { lat: Number(deliveryLat), lng: Number(deliveryLng) }
+      : undefined;
+
   useEffect(() => {
     getRecentSearches().then(setRecent);
     const cache = getCachedData();
-    if (cache.restaurants.length > 0) {
+    if (cache.restaurants.length > 0 && !deliveryCoords) {
       setCacheReady(true);
     } else {
-      setLoading(true);
-      warmCache().then(() => { setCacheReady(true); setLoading(false); });
+      setLoading(cache.restaurants.length === 0);
+      warmCache(false, deliveryCoords).then(() => { setCacheReady(true); setLoading(false); });
     }
-  }, []);
+  }, [deliveryLat, deliveryLng]);
 
   useEffect(() => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
-    if (!query.trim()) { setResults([]); return; }
-    debounceRef.current = setTimeout(() => {
-      const cache = getCachedData();
-      const all = searchAll(query, cache);
-      setResults(all);
-    }, 200);
-    return () => { if (debounceRef.current) clearTimeout(debounceRef.current); };
+    const trimmed = query.trim();
+    if (!trimmed) {
+      setResults([]);
+      return;
+    }
+
+    // 1. Instant local search from warmed cache
+    const cache = getCachedData();
+    const localMatches = searchAll(trimmed, cache);
+    setResults(localMatches);
+
+    // 2. Debounced server-side search querying latest pushed backend endpoints
+    debounceRef.current = setTimeout(async () => {
+      try {
+        const [serverRestRes, serverItemsRes] = await Promise.all([
+          searchRestaurants({ q: trimmed, ...(deliveryCoords || {}), limit: 20 }).catch(() => ({ restaurants: [] })),
+          searchItems({ q: trimmed, ...(deliveryCoords || {}), limit: 30 } as any).catch(() => ({ items: [] })),
+        ]);
+
+        const serverRests = serverRestRes?.restaurants ?? [];
+        const serverItems = serverItemsRes?.items ?? [];
+
+        if (serverRests.length === 0 && serverItems.length === 0) {
+          return;
+        }
+
+        const merged: SearchResult[] = [...localMatches];
+        const existingRestIds = new Set(
+          localMatches
+            .filter(r => r.kind === 'restaurant')
+            .map(r => (r as any).restaurant?.restaurantId || (r as any).restaurant?._id)
+        );
+        const existingDishIds = new Set(
+          localMatches
+            .filter(r => r.kind === 'dish')
+            .map(r => (r as any).item?._id)
+        );
+
+        // Append server restaurants
+        for (const sr of serverRests) {
+          const id = sr.restaurantId || sr._id;
+          if (id && !existingRestIds.has(id)) {
+            existingRestIds.add(id);
+            merged.push({
+              kind: 'restaurant',
+              score: 0.9,
+              restaurant: {
+                _id: sr._id || id,
+                restaurantId: id,
+                name: sr.name || 'Restaurant',
+                cuisine: sr.cuisine || [],
+                description: sr.description,
+                type: sr.type,
+                isOpen: sr.isOpen,
+                banner: sr.banner,
+                logo: sr.logo,
+                rating: sr.rating,
+                avgDeliveryTime: sr.estimatedDeliveryTime,
+              },
+            });
+          }
+        }
+
+        // Append server dishes
+        for (const si of serverItems) {
+          const id = si._id;
+          if (id && !existingDishIds.has(id)) {
+            existingDishIds.add(id);
+            merged.push({
+              kind: 'dish',
+              score: 0.9,
+              item: {
+                _id: id,
+                name: si.name || 'Dish',
+                category: si.category || 'General',
+                description: si.description,
+                isVeg: Boolean(si.isVeg),
+                price: Number(si.price || 0),
+                restaurantId: si.restaurant?.restaurantId || si.restaurant?._id || si.restaurantId || '',
+                restaurantName: si.restaurant?.name || 'Restaurant',
+              },
+            });
+          }
+        }
+
+        setResults(merged);
+      } catch (err) {
+        // Keep local matches on network error
+      }
+    }, 250);
+
+    return () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+    };
   }, [query, cacheReady]);
 
   const handleSelect = useCallback(async (q: string, restaurantId?: string, itemId?: string) => {

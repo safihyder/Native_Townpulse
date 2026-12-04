@@ -4,6 +4,7 @@ import {
   Dimensions,
   FlatList,
   Image,
+  Linking,
   ScrollView,
   StyleSheet,
   Text,
@@ -93,12 +94,14 @@ export function UserHomeTab({ idToken, userName, cartItemCount = 0, onOpenRestau
         },
       });
       const json = await res.json();
-      if (json.success && json.orders) {
-        const active = json.orders.find((o: any) => !['DELIVERED', 'CANCELLED', 'REJECTED'].includes(o.status));
+      console.log('[UserHomeTab] Orders response:', res.status, 'count:', json.orders?.length ?? json.data?.length ?? 0);
+      if (json.success && (json.orders || json.data)) {
+        const orderList = json.orders ?? json.data ?? [];
+        const active = orderList.find((o: any) => !['DELIVERED', 'CANCELLED', 'REJECTED'].includes(o.status));
         setActiveOrder(active || null);
       }
     } catch (e) {
-      // Ignore
+      console.error('[UserHomeTab] fetchActiveOrder error:', e);
     }
   }, [idToken]);
 
@@ -132,17 +135,34 @@ export function UserHomeTab({ idToken, userName, cartItemCount = 0, onOpenRestau
 
   const loadData = useCallback(async () => {
     try {
+      const restParams: any = { limit: 50 };
+      const bannerParams: { lat?: number; lng?: number; city?: string } = {};
+      if (cart.deliveryAddress?.lat != null && cart.deliveryAddress?.lng != null) {
+        restParams.lat = cart.deliveryAddress.lat;
+        restParams.lng = cart.deliveryAddress.lng;
+        bannerParams.lat = cart.deliveryAddress.lat;
+        bannerParams.lng = cart.deliveryAddress.lng;
+      }
+      if (cart.deliveryAddress?.city) {
+        bannerParams.city = cart.deliveryAddress.city;
+      }
+      const cacheCoords =
+        bannerParams.lat != null && bannerParams.lng != null
+          ? { lat: bannerParams.lat, lng: bannerParams.lng }
+          : undefined;
+      warmCache(false, cacheCoords).catch(() => {});
       const [bannerRes, restRes, couponRes] = await Promise.all([
-        getHomeBanners().catch(() => ({ banners: null })),
-        getRestaurants({ limit: 50 }).catch(() => ({ restaurants: [] })),
+        getHomeBanners(bannerParams).catch(() => ({ banners: [] })),
+        getRestaurants(restParams).catch(() => ({ restaurants: [] })),
         getCoupons(idToken).catch(() => ({ coupons: [] })),
       ]);
-      if (bannerRes.banners) setBanners(bannerRes.banners);
+      const loadedBanners = (bannerRes as any)?.banners || (bannerRes as any)?.data;
+      if (loadedBanners && Array.isArray(loadedBanners)) setBanners(loadedBanners);
       setRestaurants(restRes.restaurants ?? []);
       setCoupons(couponRes.coupons ?? (couponRes as any).data ?? []);
     } catch { /* silent */ }
     finally { setLoading(false); }
-  }, [idToken]);
+  }, [idToken, cart.deliveryAddress?.lat, cart.deliveryAddress?.lng]);
 
   useEffect(() => {
     onRestaurantUpdate.current = () => { warmCache(true); loadData(); };
@@ -199,6 +219,11 @@ export function UserHomeTab({ idToken, userName, cartItemCount = 0, onOpenRestau
       {/* ── Header ─────────────────────────────────────────── */}
       <View style={s.header}>
         <View style={s.headerLeft}>
+          <Image
+            source={require('../../assets/images/townpulse_logo.png')}
+            style={s.brandLogo}
+            resizeMode="contain"
+          />
           <LocationPinIcon size={28} color="#F5A623" />
           <View style={s.headerLocationCol}>
             <Text style={s.deliveryLabel}>Delivery to</Text>
@@ -245,7 +270,7 @@ export function UserHomeTab({ idToken, userName, cartItemCount = 0, onOpenRestau
           <View style={s.loadingBox}><ActivityIndicator color="#F5A623" size="large" /></View>
         ) : (
           <>
-            {/* ── Banner Carousel ──────────────────────────── */}
+            {/* ── Banner Carousel (Blinkit / Zomato style) ──────────────────────────── */}
             {banners.length > 0 && (
               <View style={s.bannerSection}>
                 <FlatList
@@ -253,20 +278,45 @@ export function UserHomeTab({ idToken, userName, cartItemCount = 0, onOpenRestau
                   data={banners}
                   keyExtractor={item => item.id || item._id}
                   renderItem={({ item }) => (
-                    <LinearGradient
-                      colors={item.gradient ?? ['#F5A623', '#F7C948']}
-                      start={{ x: 0, y: 0 }}
-                      end={{ x: 1, y: 0 }}
+                    <TouchableOpacity
+                      activeOpacity={0.92}
                       style={[s.bannerSlide, { width: BANNER_W }]}
+                      onPress={() => {
+                        if (item.linkType === 'RESTAURANT' && item.linkId) {
+                          onOpenRestaurant(item.linkId);
+                        } else if (item.linkType === 'EXTERNAL' && item.linkId) {
+                          Linking.openURL(item.linkId).catch(() => {});
+                        }
+                      }}
                     >
-                      <View style={s.bannerTextCol}>
-                        <Text style={s.bannerTitle}>{item.title}</Text>
-                        {item.subtitle ? <Text style={s.bannerSub}>{item.subtitle}</Text> : null}
-                      </View>
                       {item.imageUrl ? (
-                        <Image source={{ uri: item.imageUrl }} style={s.bannerImage} resizeMode="contain" />
+                        <Image
+                          source={{ uri: item.imageUrl }}
+                          style={s.bannerImageFull}
+                          resizeMode="cover"
+                        />
+                      ) : (
+                        <LinearGradient
+                          colors={item.gradient ?? ['#F5A623', '#F7C948']}
+                          start={{ x: 0, y: 0 }}
+                          end={{ x: 1, y: 0 }}
+                          style={s.bannerFallbackGrad}
+                        >
+                          <Text style={s.bannerTitle}>{item.title}</Text>
+                          {item.subtitle ? <Text style={s.bannerSub}>{item.subtitle}</Text> : null}
+                        </LinearGradient>
+                      )}
+                      {item.title && item.imageUrl ? (
+                        <LinearGradient
+                          colors={['transparent', 'rgba(0,0,0,0.65)']}
+                          style={s.bannerOverlay}
+                        >
+                          <Text style={s.bannerOverlayTitle} numberOfLines={1}>
+                            {item.title}
+                          </Text>
+                        </LinearGradient>
                       ) : null}
-                    </LinearGradient>
+                    </TouchableOpacity>
                   )}
                   horizontal
                   pagingEnabled
@@ -384,7 +434,9 @@ export function UserHomeTab({ idToken, userName, cartItemCount = 0, onOpenRestau
             <View style={s.section}>
               {restaurants.length === 0 ? (
                 <View style={s.empty}>
-                  <Text style={s.emptyText}>No restaurants here yet</Text>
+                  <Text style={{ fontSize: 36, marginBottom: 8 }}>📍</Text>
+                  <Text style={s.emptyTitle}>Townpulse is not at that place</Text>
+                  <Text style={s.emptySubText}>We will come soon</Text>
                 </View>
               ) : (
                 restaurants.map((r, idx) => {
@@ -497,6 +549,7 @@ const s = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
   },
+  brandLogo: { width: 34, height: 34, borderRadius: 8 },
   headerLeft: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -589,22 +642,53 @@ const s = StyleSheet.create({
   scroll: { flex: 1 },
   scrollContent: { paddingBottom: 100 },
 
-  bannerSection: { marginBottom: 28 },
+  bannerSection: { marginBottom: 24 },
   bannerSlide: {
-    height: 140,
+    height: 155,
     borderRadius: 16,
-    flexDirection: 'row',
-    padding: 20,
     overflow: 'hidden',
     marginLeft: 20,
+    backgroundColor: '#F3F4F6',
+    elevation: 4,
+    shadowColor: '#000',
+    shadowOpacity: 0.12,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 4 },
+  },
+  bannerImageFull: {
+    width: '100%',
+    height: '100%',
+    borderRadius: 16,
+  },
+  bannerFallbackGrad: {
+    width: '100%',
+    height: '100%',
+    borderRadius: 16,
+    padding: 20,
+    justifyContent: 'center',
+  },
+  bannerOverlay: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderBottomLeftRadius: 16,
+    borderBottomRightRadius: 16,
+  },
+  bannerOverlayTitle: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: '#FFF',
+    letterSpacing: 0.3,
   },
   bannerTextCol: { flex: 1, justifyContent: 'center' },
-  bannerTitle: { fontSize: 24, fontWeight: '900', color: '#FFF', marginBottom: 4 },
-  bannerSub: { fontSize: 14, color: '#FFF', opacity: 0.9, fontWeight: '500' },
-  bannerImage: { width: 100, height: 100, alignSelf: 'flex-end' },
+  bannerTitle: { fontSize: 22, fontWeight: '900', color: '#FFF', marginBottom: 4 },
+  bannerSub: { fontSize: 13, color: '#FFF', opacity: 0.9, fontWeight: '500' },
   dotsRow: { flexDirection: 'row', justifyContent: 'center', marginTop: 12, gap: 6, paddingRight: 20 },
-  dot: { height: 6, width: 6, borderRadius: 3, backgroundColor: '#E5E7EB' },
-  dotActive: { backgroundColor: '#F5A623', width: 20, borderRadius: 3 },
+  dot: { height: 5, width: 6, borderRadius: 3, backgroundColor: '#E5E7EB' },
+  dotActive: { backgroundColor: '#F5A623', width: 22, borderRadius: 3 },
 
   categorySection: { marginBottom: 24, paddingLeft: 20 },
   categoryRow: { gap: 20, paddingRight: 20 },
@@ -770,7 +854,9 @@ const s = StyleSheet.create({
   nearDot: { width: 3, height: 3, borderRadius: 2, backgroundColor: '#D1D5DB', marginHorizontal: 4 },
   nearDistance: { fontSize: 12, color: '#6B7280', fontWeight: '500' },
 
-  empty: { alignItems: 'center', paddingVertical: 40, backgroundColor: '#F9FAFB', borderRadius: 16 },
+  empty: { alignItems: 'center', paddingVertical: 40, paddingHorizontal: 20, backgroundColor: '#F9FAFB', borderRadius: 16 },
+  emptyTitle: { color: '#1F2937', fontSize: 16, fontWeight: '700', textAlign: 'center', marginBottom: 4 },
+  emptySubText: { color: '#6B7280', fontSize: 13, fontWeight: '500', textAlign: 'center' },
   emptyText: { color: '#9CA3AF', fontSize: 14 },
 
   activeOrderBanner: {

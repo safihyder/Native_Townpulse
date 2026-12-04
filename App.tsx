@@ -4,6 +4,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAppUpdateCheck } from './src/hooks/useAppUpdateCheck';
 import { AppUpdateModal } from './src/components/AppUpdateModal';
+import { EmailCompletionModal } from './src/components/EmailCompletionModal';
 import { ToastProvider } from './src/context/ToastContext';
 
 import { SplashScreen } from './src/screens/SplashScreen';
@@ -16,8 +17,12 @@ import type { SyncedTownPulseSession } from './src/services/backendAuth';
 import {
   requestNotificationPermission,
   setupForegroundNotificationHandler,
+  setupNotificationChannels,
 } from './src/services/notificationService';
-import { syncTownPulseUser } from './src/services/backendAuth';
+import {
+  syncTownPulseUser,
+  updateTownPulseUserEmail,
+} from './src/services/backendAuth';
 import messaging from '@react-native-firebase/messaging';
 import {
   confirmOtpCode,
@@ -63,6 +68,70 @@ function App(): React.JSX.Element {
   const [otpSession, setOtpSession] = useState<OtpSession | null>(null);
   const [dashboardSession, setDashboardSession] =
     useState<SyncedTownPulseSession | null>(null);
+  const [showEmailModal, setShowEmailModal] = useState(false);
+
+  const evaluateEmailCompletion = async (session: SyncedTownPulseSession) => {
+    try {
+      const email = session.user.email?.trim() || '';
+      const isMissingOrPlaceholder =
+        !email ||
+        email.endsWith('@townpulse.local') ||
+        email.includes('placeholder') ||
+        email.includes('example.com');
+
+      if (!isMissingOrPlaceholder) {
+        setShowEmailModal(false);
+        return;
+      }
+
+      const cachedCompleted = await AsyncStorage.getItem(
+        `@tp_email_completed_${session.user.id}`,
+      );
+      if (cachedCompleted === 'true') {
+        setShowEmailModal(false);
+        return;
+      }
+
+      setShowEmailModal(true);
+    } catch {
+      // Ignore cache check errors
+    }
+  };
+
+  const handleSaveCompletedEmail = async (newEmail: string) => {
+    if (!dashboardSession) return;
+    const idToken = await getFreshFirebaseIdToken();
+    await updateTownPulseUserEmail({
+      idToken,
+      email: newEmail,
+      name: dashboardSession.user.name,
+      phone: dashboardSession.user.phone,
+    });
+
+    // Cache completion state in AsyncStorage
+    await AsyncStorage.setItem(
+      `@tp_email_completed_${dashboardSession.user.id}`,
+      'true',
+    );
+    await AsyncStorage.setItem(
+      `@tp_user_email_${dashboardSession.user.id}`,
+      newEmail,
+    );
+
+    // Update session state
+    setDashboardSession((prev) => {
+      if (!prev) return null;
+      return {
+        ...prev,
+        user: {
+          ...prev.user,
+          email: newEmail,
+        },
+      };
+    });
+
+    setShowEmailModal(false);
+  };
 
   // App Update Check — works for ALL roles
   const { updateStatus, shouldShow: showUpdateModal, dismiss: dismissUpdate } = useAppUpdateCheck();
@@ -70,11 +139,19 @@ function App(): React.JSX.Element {
   const phoneEntryMode =
     screen === 'verify-google-phone' ? 'google-link' : 'phone-sign-in';
 
+  // Track whether an OTP verification is in progress so onAuthStateChanged
+  // does NOT race with the manual openDashboard call inside onVerifyOtp.
+  const otpVerifyInProgressRef = React.useRef(false);
+
   // INITIALIZATION & AUTO-RESTORE
   useEffect(() => {
     let isMounted = true;
 
     const initializeApp = async (firebaseUser: any) => {
+      // Skip auto-restore while an OTP verification is actively in progress —
+      // openDashboard will be called explicitly by the OTP handler.
+      if (otpVerifyInProgressRef.current) return;
+
       try {
         const hasOnboarded = await AsyncStorage.getItem('@tp_onboarding_done');
 
@@ -91,6 +168,7 @@ function App(): React.JSX.Element {
 
           if (isMounted) {
             setDashboardSession(syncedSession);
+            evaluateEmailCompletion(syncedSession);
             setInitialScreen('dashboard');
             setIsAuthReady(true);
           }
@@ -128,8 +206,9 @@ function App(): React.JSX.Element {
     };
   }, []);
 
-  // Request notification permission on app launch
+  // Request notification permission + setup channels + single foreground listener
   useEffect(() => {
+    setupNotificationChannels();
     requestNotificationPermission();
     const unsubscribe = setupForegroundNotificationHandler();
     return () => unsubscribe();
@@ -143,14 +222,10 @@ function App(): React.JSX.Element {
 
   const openDashboard = async (userEnteredEmail?: string) => {
     try {
-      // Force reload the Firebase user to pick up any newly linked providers
-      const firebaseAuth = auth();
-      if (firebaseAuth.currentUser) {
-        await firebaseAuth.currentUser.reload();
-      }
-
       const currentUser = getCurrentFirebaseUserSnapshot();
-      const idToken = await getFreshFirebaseIdToken();
+      // After OTP sign-in the Firebase user has changed — we MUST force-refresh
+      // to get a valid ID token for the NEW user instead of a stale cached one.
+      const idToken = await getFreshFirebaseIdToken(true);
 
       const syncedSession = await syncTownPulseUser({
         idToken,
@@ -162,22 +237,25 @@ function App(): React.JSX.Element {
       });
 
       setDashboardSession(syncedSession);
+      evaluateEmailCompletion(syncedSession);
 
-      try {
-        const fcmToken = await messaging().getToken();
+      // Instant transition to dashboard — do not block UI with FCM token sync
+      startTransition(() => setScreen('dashboard'));
+
+      // Fire FCM token sync asynchronously in the background
+      messaging().getToken().then(async (fcmToken) => {
         if (fcmToken) {
-          await fetch(`${(await import('./src/config/appConfig')).appConfig.apiBaseUrl}/api/auth/fcm-token`, {
+          const cfg = (await import('./src/config/appConfig')).appConfig;
+          await fetch(`${cfg.apiBaseUrl}/api/auth/fcm-token`, {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
               Authorization: `Bearer ${idToken}`,
             },
             body: JSON.stringify({ token: fcmToken }),
-          });
+          }).catch(() => {});
         }
-      } catch (fcmErr) { }
-
-      startTransition(() => setScreen('dashboard'));
+      }).catch(() => {});
     } catch (error: any) {
       const msg = error?.message || '';
       if (msg.includes('400') || msg.includes('already linked')) {
@@ -278,6 +356,7 @@ function App(): React.JSX.Element {
       await signOutEverywhere();
       setDashboardSession(null);
       setOtpSession(null);
+      setShowEmailModal(false);
       setPhoneDraft('');
       clearTransientState();
       startTransition(() => setScreen('landing'));
@@ -347,6 +426,8 @@ function App(): React.JSX.Element {
               if (!otpSession?.confirmation) return;
               setIsBusy(true);
               setErrorMessage(null);
+              // Guard: prevent onAuthStateChanged from racing with this handler
+              otpVerifyInProgressRef.current = true;
               try {
                 const phoneCredential = auth.PhoneAuthProvider.credential(otpSession.confirmation.verificationId, code);
                 await auth().signInWithCredential(phoneCredential);
@@ -358,6 +439,7 @@ function App(): React.JSX.Element {
               } catch (error: any) {
                 setErrorMessage(error.message || 'Invalid OTP');
               } finally {
+                otpVerifyInProgressRef.current = false;
                 setIsBusy(false);
               }
             }}
@@ -406,6 +488,15 @@ function App(): React.JSX.Element {
             visible={showUpdateModal}
             updateStatus={updateStatus}
             onSkip={dismissUpdate}
+          />
+        )}
+        {/* Email Completion Modal — pops up when email is missing / placeholder */}
+        {showEmailModal && (
+          <EmailCompletionModal
+            visible={showEmailModal}
+            currentEmail={dashboardSession?.user.email}
+            onSaveEmail={handleSaveCompletedEmail}
+            onDismiss={() => setShowEmailModal(false)}
           />
         )}
       </ToastProvider>

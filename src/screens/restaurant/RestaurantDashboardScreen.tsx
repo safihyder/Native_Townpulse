@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, SafeAreaView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Image, StyleSheet, Text, TouchableOpacity, View, Vibration } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeTopSpacer } from '../../components/SafeTopSpacer';
 import type { SyncedTownPulseSession } from '../../services/backendAuth';
 import { getFreshFirebaseIdToken } from '../../services/firebaseAuth';
 import { appConfig } from '../../config/appConfig';
@@ -73,13 +75,17 @@ export function RestaurantDashboardScreen({ currentStepLabel, onSignOut, session
       headers: { Authorization: `Bearer ${t}`, ...(opts?.headers || {}) },
     });
     const text = await res.text();
+    let json: any = null;
     try {
-      const json = JSON.parse(text);
-      if (!res.ok) throw new Error(json.message || 'Request failed');
-      return json;
+      json = JSON.parse(text);
     } catch {
-      throw new Error(`Server error (${res.status})`);
+      // response was not JSON
     }
+    if (!res.ok) {
+      const errMsg = json?.message || json?.error || (typeof text === 'string' && text.length > 0 && text.length < 200 ? text : `Server error (${res.status})`);
+      throw new Error(errMsg);
+    }
+    return json;
   }, [token]);
 
   // Fetch all data
@@ -112,16 +118,22 @@ export function RestaurantDashboardScreen({ currentStepLabel, onSignOut, session
     if (token) fetchAll();
   }, [token, fetchAll]);
 
-  // WebSocket: new order → refresh orders
+  // WebSocket: new order → vibrate like delivery boy & refresh orders
   useEffect(() => {
     onNewOrder.current = async (data) => {
       if (data.restaurantId !== restaurant?.restaurantId) return;
+      Vibration.vibrate([0, 800, 400, 800]); // Strong vibration alert like delivery boy!
+      showToast({
+        type: 'success',
+        title: '🔔 New Order Received!',
+        body: `Order #${data.orderId || ''} received! Total: ₹${data.total || ''}`,
+      });
       try {
         const json = await apiFetch('/api/orders/restaurant/active');
         setActiveOrders(json.orders || []);
       } catch { }
     };
-  }, [apiFetch, restaurant?.restaurantId, onNewOrder]);
+  }, [apiFetch, restaurant?.restaurantId, onNewOrder, showToast]);
 
   // WebSocket: restaurant updated → full refresh
   useEffect(() => {
@@ -131,17 +143,46 @@ export function RestaurantDashboardScreen({ currentStepLabel, onSignOut, session
     };
   }, [fetchAll, restaurant?.restaurantId, onRestaurantUpdate]);
 
-  // Poll active orders every 30s
+  // Listen for new-order events from the centralized FCM handler (no duplicate onMessage)
+  useEffect(() => {
+    const { DeviceEventEmitter } = require('react-native');
+    const sub = DeviceEventEmitter.addListener('tp:new_order', async () => {
+      Vibration.vibrate([0, 800, 400, 800]);
+      showToast({
+        type: 'success',
+        title: '🔔 New Order Received!',
+        body: 'A new order has arrived. Please check orders tab!',
+      });
+      try {
+        const json = await apiFetch('/api/orders/restaurant/active');
+        setActiveOrders(json.orders || []);
+      } catch { }
+    });
+    return () => sub.remove();
+  }, [apiFetch, showToast]);
+
+  // Poll active orders every 15s with vibration if order count increases
   useEffect(() => {
     if (!token) return;
     const interval = setInterval(async () => {
       try {
         const json = await apiFetch('/api/orders/restaurant/active');
-        setActiveOrders(json.orders || []);
+        const newOrders = json.orders || [];
+        setActiveOrders(prev => {
+          if (newOrders.length > prev.length && prev.length > 0) {
+            Vibration.vibrate([0, 800, 400, 800]);
+            showToast({
+              type: 'success',
+              title: '🔔 New Order Received!',
+              body: 'A new order is waiting in your kitchen queue!',
+            });
+          }
+          return newOrders;
+        });
       } catch { }
-    }, 30_000);
+    }, 15_000);
     return () => clearInterval(interval);
-  }, [apiFetch, token]);
+  }, [apiFetch, token, showToast]);
 
   // Live open/close status
   const liveIsOpen = restaurant?.restaurantId !== undefined
@@ -195,10 +236,16 @@ export function RestaurantDashboardScreen({ currentStepLabel, onSignOut, session
   };
 
   return (
-    <SafeAreaView style={styles.root}>
+    <SafeAreaView edges={['bottom']} style={styles.root}>
+      <SafeTopSpacer />
       {/* Top Bar */}
       <View style={styles.topBar}>
-        <Text style={styles.brandName}>TownPulse</Text>
+        <Image
+          source={require('../../assets/images/townpulse_logo.png')}
+          style={styles.brandLogo}
+          resizeMode="contain"
+        />
+        <Text style={styles.brandName} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>TownPulse</Text>
         <View style={styles.brandBadge}>
           <Text style={styles.brandSub}>Restaurant</Text>
         </View>
@@ -293,21 +340,22 @@ const styles = StyleSheet.create({
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingVertical: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     backgroundColor: '#FFFFFF',
     borderBottomWidth: 1,
     borderBottomColor: '#F3F4F6',
-    gap: 10,
+    gap: 6,
   },
-  brandName: { color: '#1C2434', fontSize: 20, fontWeight: '900', letterSpacing: 0.5 },
+  brandLogo: { width: 30, height: 30, borderRadius: 8 },
+  brandName: { color: '#1C2434', fontSize: 17, fontWeight: '900', letterSpacing: 0.2, flexShrink: 1 },
   brandBadge: {
     backgroundColor: '#FFF7ED',
-    paddingHorizontal: 8,
+    paddingHorizontal: 6,
     paddingVertical: 3,
     borderRadius: 6,
   },
-  brandSub: { color: '#F5A623', fontSize: 11, fontWeight: '700' },
+  brandSub: { color: '#F5A623', fontSize: 10.5, fontWeight: '700' },
   infoBtn: {
     padding: 4,
     borderRadius: 20,
@@ -343,10 +391,11 @@ const styles = StyleSheet.create({
   statusPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
     borderRadius: 999,
+    flexShrink: 0,
   },
   statusDot: { width: 7, height: 7, borderRadius: 4 },
   statusText: { fontSize: 10, fontWeight: '800', letterSpacing: 0.5 },

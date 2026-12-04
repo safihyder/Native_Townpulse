@@ -68,26 +68,40 @@ async function postJson<TResponse>(
   idToken: string,
   body?: Record<string, unknown>,
 ): Promise<TResponse> {
-  const response = await fetch(`${appConfig.apiBaseUrl}${path}`, {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${idToken}`,
-      'Content-Type': 'application/json',
-    },
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  // 12-second timeout to prevent UI from hanging indefinitely
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 12000);
 
-  const responseText = await response.text();
-  const parsed = responseText ? JSON.parse(responseText) : {};
+  try {
+    const response = await fetch(`${appConfig.apiBaseUrl}${path}`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: controller.signal,
+    });
 
-  if (!response.ok) {
-    const detailedError = parsed?.error ? ` (${parsed.error})` : '';
-    throw new Error(
-      (parsed?.message || `Backend request failed with status ${response.status}.`) + detailedError
-    );
+    const responseText = await response.text();
+    const parsed = responseText ? JSON.parse(responseText) : {};
+
+    if (!response.ok) {
+      const detailedError = parsed?.error ? ` (${parsed.error})` : '';
+      throw new Error(
+        (parsed?.message || `Backend request failed with status ${response.status}.`) + detailedError
+      );
+    }
+
+    return parsed as TResponse;
+  } catch (err: any) {
+    if (err.name === 'AbortError') {
+      throw new Error('Server took too long to respond. Please try again.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeoutId);
   }
-
-  return parsed as TResponse;
 }
 
 function normalizeSession(args: {
@@ -177,3 +191,22 @@ export async function syncTownPulseUser({
     fallbackEmail,
   });
 }
+
+export async function updateTownPulseUserEmail({
+  idToken,
+  email,
+  name,
+  phone,
+}: {
+  idToken: string;
+  email: string;
+  name?: string;
+  phone?: string;
+}): Promise<CompleteProfileResponse> {
+  return postJson<CompleteProfileResponse>('/api/auth/complete-profile', idToken, {
+    name: name?.trim() || 'TownPulse User',
+    email: email.trim(),
+    phone: phone || '',
+  });
+}
+

@@ -76,7 +76,7 @@ export function getCurrentPosition(): Promise<LocationCoords> {
  */
 export async function reverseGeocode(coords: LocationCoords): Promise<string> {
   try {
-    const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${coords.latitude}&lon=${coords.longitude}&zoom=18&addressdetails=1`;
+    const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${coords.latitude}&lon=${coords.longitude}&zoom=18&addressdetails=1&accept-language=en`;
     const response = await fetch(url, {
       headers: { 'User-Agent': 'TownPulseApp/1.0' },
     });
