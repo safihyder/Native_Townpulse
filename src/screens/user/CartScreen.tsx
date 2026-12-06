@@ -97,6 +97,9 @@ export default function CartScreen({ idToken, user, onBack, onOrderPlaced, fulfi
   const [showPaymentFailedModal, setShowPaymentFailedModal] = useState(false);
 
   const [taxRate, setTaxRate]             = useState(0); // Fetched from backend
+  const [appliedTaxes, setAppliedTaxes]   = useState<Array<{ code: string; name: string; rate: number; rateType?: 'PERCENTAGE' | 'FIXED'; amount: number }>>([]);
+  const [previewTaxTotal, setPreviewTaxTotal] = useState<number | null>(null);
+  const [taxDropdownOpen, setTaxDropdownOpen] = useState(false);
   const [deliveryFee, setDeliveryFee]     = useState(0); // Fetched from backend
   const [serviceabilityError, setServiceabilityError] = useState<string | null>(null);
   const [restaurantClosedError, setRestaurantClosedError] = useState<string | null>(null);
@@ -181,6 +184,12 @@ export default function CartScreen({ idToken, user, onBack, onOrderPlaced, fulfi
             const fetchedTaxTotal = json.data.pricing.taxTotal;
             const currentSubtotal = cart.items.reduce((acc, i) => acc + (i.price + (i.addonTotal || 0)) * i.quantity, 0);
             setTaxRate(currentSubtotal > 0 ? fetchedTaxTotal / currentSubtotal : 0);
+            setPreviewTaxTotal(fetchedTaxTotal);
+          }
+          if (Array.isArray(json?.data?.pricing?.appliedCustomerTaxes)) {
+            setAppliedTaxes(json.data.pricing.appliedCustomerTaxes);
+          } else {
+            setAppliedTaxes([]);
           }
         })
         .catch(err => console.warn('Failed to fetch checkout preview', err));
@@ -192,7 +201,7 @@ export default function CartScreen({ idToken, user, onBack, onOrderPlaced, fulfi
   }, [cart.restaurantId, cart.items, fulfillmentType, deliveryLat, deliveryLng, idToken]);
 
   // Pricing
-  const tax      = Math.round(subtotal * taxRate);
+  const tax      = previewTaxTotal != null ? Math.round(previewTaxTotal) : Math.round(subtotal * taxRate);
   const delivery = fulfillmentType === 'DELIVERY' ? deliveryFee : 0;
   const discount = appliedCoupon?.discountAmount ?? 0;
   const total = Math.max(0, subtotal + tax + delivery - discount);
@@ -266,6 +275,7 @@ export default function CartScreen({ idToken, user, onBack, onOrderPlaced, fulfi
         pricing: {
           itemsTotal: subtotal,
           taxTotal: tax,
+          ...(appliedTaxes.length > 0 ? { appliedCustomerTaxes: appliedTaxes } : {}),
           deliveryFee: delivery,
           platformFee: 0,
           discountTotal: discount,
@@ -504,10 +514,47 @@ export default function CartScreen({ idToken, user, onBack, onOrderPlaced, fulfi
                     <Text style={cs.billValue}>₹{delivery}</Text>
                   </View>
                 )}
-                {tax > 0 && (
-                  <View style={cs.billRow}>
-                    <Text style={cs.billLabel}>Taxes ({(taxRate * 100).toFixed(0)}%)</Text>
-                    <Text style={cs.billValue}>₹{tax}</Text>
+                {(tax > 0 || appliedTaxes.length > 0) && (
+                  <View>
+                    <TouchableOpacity
+                      style={cs.billRow}
+                      onPress={() => setTaxDropdownOpen(o => !o)}
+                      activeOpacity={0.7}
+                    >
+                      <View style={cs.taxToggleRow}>
+                        <Text style={cs.billLabel}>
+                          Taxes & Charges{appliedTaxes.length > 1 ? ` (${appliedTaxes.length})` : ''}
+                        </Text>
+                        <Text style={cs.taxChevron}>{taxDropdownOpen ? '▴' : '▾'}</Text>
+                      </View>
+                      <Text style={cs.billValue}>₹{tax}</Text>
+                    </TouchableOpacity>
+                    {taxDropdownOpen && (
+                      <View style={cs.taxBreakdownBox}>
+                        {appliedTaxes.length > 0 ? (
+                          appliedTaxes.map((rule, idx) => {
+                            const isFixed = rule.rateType === 'FIXED';
+                            const hasRateInName = rule.name?.includes('%');
+                            const amtStr = Number(rule.amount ?? 0).toFixed(2).replace(/\.00$/, '');
+                            return (
+                              <View key={rule.code || idx} style={cs.taxRuleRow}>
+                                <Text style={cs.taxRuleName}>
+                                  {rule.name}{!isFixed && !hasRateInName && rule.rate != null ? ` (${rule.rate}%)` : ''}
+                                </Text>
+                                <Text style={cs.taxRuleAmount}>₹{amtStr}</Text>
+                              </View>
+                            );
+                          })
+                        ) : (
+                          <View style={cs.taxRuleRow}>
+                            <Text style={cs.taxRuleName}>
+                              GST & Taxes ({(taxRate * 100).toFixed(1).replace(/\.0$/, '')}%)
+                            </Text>
+                            <Text style={cs.taxRuleAmount}>₹{tax}</Text>
+                          </View>
+                        )}
+                      </View>
+                    )}
                   </View>
                 )}
                 {discount > 0 && (
@@ -697,6 +744,25 @@ const cs = StyleSheet.create({
   billRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 10 },
   billLabel: { fontSize: 13, color: '#9CA3AF', fontWeight: '500' },
   billValue: { fontSize: 13, color: '#6B7280', fontWeight: '600' },
+  taxToggleRow: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  taxChevron: { fontSize: 12, color: '#6B7280', fontWeight: '800' },
+  taxBreakdownBox: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
+    gap: 6,
+  },
+  taxRuleRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  taxRuleName: { fontSize: 12, color: '#4B5563', fontWeight: '500', flex: 1, marginRight: 8 },
+  taxRuleAmount: { fontSize: 12, color: '#111827', fontWeight: '700' },
   totalRow: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 8, marginBottom: 16 },
   totalLabel: { fontSize: 15, fontWeight: '800', color: '#111' },
   totalValue: { fontSize: 15, fontWeight: '800', color: '#111' },

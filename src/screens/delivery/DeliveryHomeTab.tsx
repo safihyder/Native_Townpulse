@@ -68,6 +68,7 @@ export function DeliveryHomeTab({ idToken, partnerName, mode, setMode, activeOrd
   const [partnerCoords, setPartnerCoords] = useState<{ latitude: number; longitude: number } | null>(null);
   const [partnerHeading, setPartnerHeading] = useState<number>(0);
   const gpsErrorCountRef = useRef(0);
+  const latestCoordsRef = useRef<{ latitude: number; longitude: number; heading: number } | null>(null);
 
   // Pulse animation for online indicator
   useEffect(() => {
@@ -94,12 +95,14 @@ export function DeliveryHomeTab({ idToken, partnerName, mode, setMode, activeOrd
     // Start watching real GPS
     const watchId = watchCurrentPosition(
       (coords) => {
+        const heading = coords.heading ?? 0;
+        latestCoordsRef.current = { latitude: coords.latitude, longitude: coords.longitude, heading };
         setPartnerCoords({ latitude: coords.latitude, longitude: coords.longitude });
-        setPartnerHeading(coords.heading ?? 0);
+        setPartnerHeading(heading);
         setLocationError(null);
         gpsErrorCountRef.current = 0; // Reset on success
         // Send real location to backend
-        updateLiveLocation(idToken, coords.latitude, coords.longitude, coords.heading ?? 0).catch(() => { });
+        updateLiveLocation(idToken, coords.latitude, coords.longitude, heading).catch(() => { });
       },
       (error) => {
         if (error.code === 2) {
@@ -129,8 +132,30 @@ export function DeliveryHomeTab({ idToken, partnerName, mode, setMode, activeOrd
       },
     );
 
+    // Periodic 25s location heartbeat so stationary partners stay active on backend
+    const sendLocationHeartbeat = async () => {
+      try {
+        const fresh = await getCurrentPosition().catch(() => null);
+        if (fresh) {
+          const heading = latestCoordsRef.current?.heading ?? 0;
+          latestCoordsRef.current = { latitude: fresh.latitude, longitude: fresh.longitude, heading };
+          setPartnerCoords({ latitude: fresh.latitude, longitude: fresh.longitude });
+          setPartnerHeading(heading);
+          await updateLiveLocation(idToken, fresh.latitude, fresh.longitude, heading);
+          return;
+        }
+        if (latestCoordsRef.current) {
+          const { latitude, longitude, heading } = latestCoordsRef.current;
+          await updateLiveLocation(idToken, latitude, longitude, heading);
+        }
+      } catch { /* silent */ }
+    };
+
+    const pingInterval = setInterval(sendLocationHeartbeat, 25000);
+
     return () => {
       Geolocation.clearWatch(watchId);
+      clearInterval(pingInterval);
     };
   }, [mode, idToken, locationRetry]);
 

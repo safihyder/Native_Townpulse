@@ -427,7 +427,7 @@ function App(): React.JSX.Element {
       <ToastProvider>
         <StatusBar
           barStyle={screen === 'dashboard' ? 'dark-content' : 'light-content'}
-          backgroundColor={screen === 'dashboard' ? '#FFFFFF' : '#F5C116'}
+          backgroundColor={screen === 'splash' ? '#520612' : screen === 'dashboard' ? '#FFFFFF' : '#F5C116'}
         />
 
         {screen === 'splash' && (

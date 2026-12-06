@@ -1,10 +1,12 @@
-import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Dimensions,
   FlatList,
   Image,
   Linking,
+  Modal,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
@@ -12,33 +14,43 @@ import {
   View,
 } from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';
-import { getHomeBanners, getRestaurants, getCoupons } from '../../services/userApi';
+import { getCoupons, getHomeBanners, getRestaurants, searchItems } from '../../services/userApi';
 import { appConfig } from '../../config/appConfig';
 import { useRestaurantSocket } from '../../hooks/useRestaurantSocket';
 import { warmCache } from '../../services/searchCache';
 import SearchScreen from './SearchScreen';
 import { fetchLiveLocation, type LocationResult } from '../../services/locationService';
 import {
-  SearchIcon,
-  LocationPinIcon,
-  CartIcon,
-  ProfileIcon,
-  ChevronDownIcon,
-  StarIcon,
-  FilterIcon,
   ArrowRightIcon,
-  ClockIcon,
-  DistanceIcon,
-  VoucherCategoryIcon,
-  RiceCategoryIcon,
-  DrinkCategoryIcon,
-  FastFoodCategoryIcon,
-  BreadCategoryIcon,
+  CartIcon,
+  ChevronDownIcon,
+  LocationPinIcon,
+  ProfileIcon,
+  SearchIcon,
+  StarIcon,
 } from '../../components/SvgIcons';
-
+import { useCart } from '../../context/CartContext';
+import { LocationSelectorModal } from './LocationSelectorModal';
 
 const { width: SCREEN_W } = Dimensions.get('window');
-const BANNER_W = SCREEN_W - 48;
+const BANNER_W = SCREEN_W - 40;
+const GRID_CARD_W = (SCREEN_W - 40 - 12) / 2;
+
+// Light Red & Light Black Theme Palette (matching new TownPulse logo)
+const THEME = {
+  bg: '#FAFAFA',
+  card: '#FFFFFF',
+  dark: '#18181B',
+  darkElevated: '#27272A',
+  ink: '#18181B',
+  inkMuted: '#71717A',
+  inkSubtle: '#A1A1AA',
+  red: '#E11D48',
+  redLight: '#FB7185',
+  redSoft: '#FFF1F2',
+  redBorder: '#FFE4E6',
+  border: '#F4F4F5',
+};
 
 type Props = {
   idToken: string;
@@ -51,38 +63,38 @@ type Props = {
   onOpenTracking?: (order: any) => void;
 };
 
-// ── Category data ────────────────────────────────────────────────────────────
-const CATEGORIES = [
-  { label: 'Voucher', icon: VoucherCategoryIcon, color: '#FFF3E0' },
-  { label: 'Rice', icon: RiceCategoryIcon, color: '#FFF3E0' },
-  { label: 'Drink', icon: DrinkCategoryIcon, color: '#E3F2FD' },
-  { label: 'Fast food', icon: FastFoodCategoryIcon, color: '#FFF3E0' },
-  { label: 'Bread', icon: BreadCategoryIcon, color: '#FBE9E7' },
-];
+type SeeAllMode = null | 'restaurants' | 'items';
 
-// ── Voucher card colors ──────────────────────────────────────────────────────
-const VOUCHER_COLORS = [
-  { bg: '#E8F5E9', accent: '#4CAF50' },
-  { bg: '#FFF3E0', accent: '#F5A623' },
-  { bg: '#E3F2FD', accent: '#2196F3' },
-  { bg: '#FCE4EC', accent: '#E91E63' },
-];
-
-import { useCart } from '../../context/CartContext';
-import { LocationSelectorModal } from './LocationSelectorModal';
-
-// ── Main Component ────────────────────────────────────────────────────────────
-export function UserHomeTab({ idToken, userName, cartItemCount = 0, onOpenRestaurant, onOpenCart, onOpenProfile, onOpenOrders, onOpenTracking }: Props) {
+export function UserHomeTab({
+  idToken,
+  cartItemCount = 0,
+  onOpenRestaurant,
+  onOpenCart,
+  onOpenProfile,
+  onOpenTracking,
+}: Props) {
   const { setDeliveryAddress, cart, isHydrated } = useCart();
   const [banners, setBanners] = useState<any[]>([]);
   const [restaurants, setRestaurants] = useState<any[]>([]);
+  const [popularItems, setPopularItems] = useState<any[]>([]);
   const [coupons, setCoupons] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+
   const [searchVisible, setSearchVisible] = useState(false);
   const [locationSelectorVisible, setLocationSelectorVisible] = useState(false);
   const [locationAddress, setLocationAddress] = useState('Loading...');
   const [activeBannerIdx, setActiveBannerIdx] = useState(0);
   const [activeOrder, setActiveOrder] = useState<any>(null);
+  const [activeFilter, setActiveFilter] = useState('All');
+
+  // See All modal state
+  const [seeAllMode, setSeeAllMode] = useState<SeeAllMode>(null);
+  const [vegOnlyItems, setVegOnlyItems] = useState(false);
+  const [openOnlyRest, setOpenOnlyRest] = useState(false);
+
+  const { statusMap, onRestaurantUpdate } = useRestaurantSocket();
+  const bannerRef = useRef<FlatList>(null);
 
   const fetchActiveOrder = useCallback(async () => {
     try {
@@ -90,119 +102,275 @@ export function UserHomeTab({ idToken, userName, cartItemCount = 0, onOpenRestau
         headers: {
           Authorization: `Bearer ${idToken}`,
           'Cache-Control': 'no-cache',
-          'Pragma': 'no-cache'
+          Pragma: 'no-cache',
         },
       });
       const json = await res.json();
-      console.log('[UserHomeTab] Orders response:', res.status, 'count:', json.orders?.length ?? json.data?.length ?? 0);
       if (json.success && (json.orders || json.data)) {
         const orderList = json.orders ?? json.data ?? [];
-        const active = orderList.find((o: any) => !['DELIVERED', 'CANCELLED', 'REJECTED'].includes(o.status));
+        const active = orderList.find(
+          (o: any) => !['DELIVERED', 'CANCELLED', 'CANCELED', 'REJECTED'].includes((o.status || '').toUpperCase()),
+        );
         setActiveOrder(active || null);
       }
-    } catch (e) {
-      console.error('[UserHomeTab] fetchActiveOrder error:', e);
+    } catch {
+      /* silent */
     }
   }, [idToken]);
 
   useEffect(() => {
     fetchActiveOrder();
-    const interval = setInterval(fetchActiveOrder, 30000); // Polling every 30s
+    const interval = setInterval(fetchActiveOrder, 30000);
     return () => clearInterval(interval);
   }, [fetchActiveOrder]);
 
-  const { statusMap, onRestaurantUpdate } = useRestaurantSocket();
-  const bannerRef = useRef<FlatList>(null);
-  const [activeFilter, setActiveFilter] = useState('Near you');
-
-  // Initialize location from cache or fetch live
   useEffect(() => {
     if (!isHydrated) return;
 
     if (cart.deliveryAddress) {
-      setLocationAddress(cart.deliveryAddress.name === 'Current Location' ? cart.deliveryAddress.fullAddress : `${cart.deliveryAddress.name} - ${cart.deliveryAddress.fullAddress}`);
+      setLocationAddress(
+        cart.deliveryAddress.name === 'Current Location'
+          ? cart.deliveryAddress.fullAddress
+          : `${cart.deliveryAddress.name} - ${cart.deliveryAddress.fullAddress}`,
+      );
     } else {
       fetchLiveLocation()
         .then((loc: LocationResult) => {
           setLocationAddress(loc.address);
-          setDeliveryAddress({ name: 'Current Location', fullAddress: loc.address, lat: loc.coords.latitude, lng: loc.coords.longitude });
+          setDeliveryAddress({
+            name: 'Current Location',
+            fullAddress: loc.address,
+            lat: loc.coords.latitude,
+            lng: loc.coords.longitude,
+          });
         })
         .catch(() => setLocationAddress('Enable location'));
     }
   }, [isHydrated, cart.deliveryAddress, setDeliveryAddress]);
 
-  useEffect(() => { warmCache(); }, []);
-
   const loadData = useCallback(async () => {
     try {
-      const restParams: any = { limit: 50 };
-      const bannerParams: { lat?: number; lng?: number; city?: string } = {};
-      if (cart.deliveryAddress?.lat != null && cart.deliveryAddress?.lng != null) {
-        restParams.lat = cart.deliveryAddress.lat;
-        restParams.lng = cart.deliveryAddress.lng;
-        bannerParams.lat = cart.deliveryAddress.lat;
-        bannerParams.lng = cart.deliveryAddress.lng;
-      }
-      if (cart.deliveryAddress?.city) {
-        bannerParams.city = cart.deliveryAddress.city;
-      }
-      const cacheCoords =
-        bannerParams.lat != null && bannerParams.lng != null
-          ? { lat: bannerParams.lat, lng: bannerParams.lng }
-          : undefined;
-      warmCache(false, cacheCoords).catch(() => {});
-      const [bannerRes, restRes, couponRes] = await Promise.all([
+      const lat = cart.deliveryAddress?.coordinates?.lat ?? cart.deliveryAddress?.lat;
+      const lng = cart.deliveryAddress?.coordinates?.lng ?? cart.deliveryAddress?.lng;
+      const city = cart.deliveryAddress?.city;
+
+      const hasCoords = lat != null && lng != null;
+      const restParams: any = { limit: 50, ...(hasCoords ? { lat, lng } : {}) };
+      const bannerParams: { lat?: number; lng?: number; city?: string } = {
+        ...(hasCoords ? { lat, lng } : {}),
+        ...(city ? { city } : {}),
+      };
+      const itemParams: any = {
+        sortBy: 'popular',
+        limit: 20,
+        isAvailable: true,
+        ...(hasCoords ? { lat, lng } : {}),
+      };
+
+      warmCache(false, hasCoords ? { lat, lng } : undefined).catch(() => {});
+
+      const [bannerRes, restRes, itemRes, couponRes] = await Promise.all([
         getHomeBanners(bannerParams).catch(() => ({ banners: [] })),
         getRestaurants(restParams).catch(() => ({ restaurants: [] })),
+        searchItems(itemParams).catch(() => ({ items: [] })),
         getCoupons(idToken).catch(() => ({ coupons: [] })),
       ]);
+
       const loadedBanners = (bannerRes as any)?.banners || (bannerRes as any)?.data;
-      if (loadedBanners && Array.isArray(loadedBanners)) setBanners(loadedBanners);
-      setRestaurants(restRes.restaurants ?? []);
-      setCoupons(couponRes.coupons ?? (couponRes as any).data ?? []);
-    } catch { /* silent */ }
-    finally { setLoading(false); }
-  }, [idToken, cart.deliveryAddress?.lat, cart.deliveryAddress?.lng]);
+      setBanners(Array.isArray(loadedBanners) ? loadedBanners : []);
+      setRestaurants(restRes?.restaurants ?? []);
+      setPopularItems(itemRes?.items ?? (itemRes as any)?.data ?? []);
+      setCoupons(couponRes?.coupons ?? (couponRes as any)?.data ?? []);
+    } catch {
+      /* silent */
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [idToken, cart.deliveryAddress]);
 
   useEffect(() => {
-    onRestaurantUpdate.current = () => { warmCache(true); loadData(); };
+    onRestaurantUpdate.current = () => {
+      warmCache(true);
+      loadData();
+    };
   }, [loadData, onRestaurantUpdate]);
 
-  useEffect(() => { loadData(); }, [loadData]);
+  useEffect(() => {
+    loadData();
+  }, [loadData]);
 
-  // Banner auto-scroll
+  // Auto-scroll banner carousel reliably
   useEffect(() => {
     if (banners.length < 2) return;
     const timer = setInterval(() => {
-      const next = (activeBannerIdx + 1) % banners.length;
-      bannerRef.current?.scrollToIndex({ index: next, animated: true });
-      setActiveBannerIdx(next);
-    }, 4000);
+      setActiveBannerIdx(prev => {
+        const next = (prev + 1) % banners.length;
+        bannerRef.current?.scrollToIndex({ index: next, animated: true });
+        return next;
+      });
+    }, 4500);
     return () => clearInterval(timer);
-  }, [banners.length, activeBannerIdx]);
+  }, [banners.length]);
+
+  const getIsOpen = useCallback(
+    (r: any) =>
+      statusMap[r.restaurantId] !== undefined ? statusMap[r.restaurantId] : r.isOpen !== false,
+    [statusMap],
+  );
 
   const filteredRestaurants = useMemo(() => {
+    let list = [...restaurants];
     switch (activeFilter) {
-      case 'Near you':
-        return restaurants;
-      case 'Hot Food':
-        return restaurants.filter(r => {
-          if (!r.cuisine) return true;
-          const lowerCuisines = r.cuisine.map((c: string) => c.toLowerCase());
-          return lowerCuisines.some((c: string) =>
-            c.includes('fast food') || c.includes('burger') || c.includes('pizza') ||
-            c.includes('indian') || c.includes('chinese') || c.includes('spicy') ||
-            c.includes('chicken')
-          );
-        });
-      case 'Promotion':
-        return restaurants.filter(r => (r.rating || 0) >= 4.3);
+      case 'Open now':
+        list = list.filter(r => getIsOpen(r));
+        break;
       case 'Top rated':
-        return [...restaurants].sort((a, b) => (b.rating || 0) - (a.rating || 0)).filter(r => (r.rating || 0) >= 4.5);
+        list = list.sort((a, b) => (b.rating || 0) - (a.rating || 0));
+        break;
+      case 'Fast delivery':
+        list = list.sort((a, b) => (a.distanceKm ?? 99) - (b.distanceKm ?? 99));
+        break;
+      case 'Pure veg':
+        list = list.filter(r => r.isPureVeg === true);
+        break;
       default:
-        return restaurants;
+        break;
     }
-  }, [restaurants, activeFilter]);
+    return list;
+  }, [restaurants, activeFilter, getIsOpen]);
+
+  const modalRestaurants = useMemo(() => {
+    if (!openOnlyRest) return filteredRestaurants;
+    return filteredRestaurants.filter(r => getIsOpen(r));
+  }, [filteredRestaurants, openOnlyRest, getIsOpen]);
+
+  const modalItems = useMemo(() => {
+    if (!vegOnlyItems) return popularItems;
+    return popularItems.filter(it => it.isVeg === true);
+  }, [popularItems, vegOnlyItems]);
+
+  const handleBannerPress = (item: any) => {
+    if (item.linkType === 'RESTAURANT' && item.linkId) {
+      onOpenRestaurant(item.linkId);
+    } else if (item.linkType === 'ITEM' && item.restaurantId && item.linkId) {
+      onOpenRestaurant(item.restaurantId, item.linkId);
+    } else if (item.linkType === 'EXTERNAL' && item.linkId) {
+      Linking.openURL(item.linkId).catch(() => {});
+    }
+  };
+
+  const renderRestaurantGridCard = (r: any, idx: number, fullWidth = false) => {
+    const bannerImg = Array.isArray(r.banner) ? r.banner[0] : r.banner;
+    const isOpen = getIsOpen(r);
+    const rId = r.restaurantId || r._id;
+    const distLabel = r.distanceKm != null ? `${Number(r.distanceKm).toFixed(1)} km` : null;
+    const etaLabel = r.estimatedDeliveryTime || r.avgDeliveryTime || null;
+
+    return (
+      <TouchableOpacity
+        key={`rest-${rId}-${idx}`}
+        style={[s.gridCard, fullWidth && { width: '100%' }]}
+        onPress={() => onOpenRestaurant(rId)}
+        activeOpacity={0.88}
+      >
+        <View style={s.gridImageWrap}>
+          {bannerImg ? (
+            <Image source={{ uri: bannerImg }} style={s.gridImage} resizeMode="cover" />
+          ) : (
+            <LinearGradient colors={[THEME.dark, THEME.darkElevated]} style={s.gridImageFallback}>
+              <Text style={s.gridImageLetter}>{(r.name ?? 'R')[0]}</Text>
+            </LinearGradient>
+          )}
+
+          {!isOpen ? (
+            <View style={s.closedOverlay}>
+              <View style={s.closedPill}>
+                <Text style={s.closedPillText}>CLOSED</Text>
+              </View>
+            </View>
+          ) : etaLabel ? (
+            <View style={s.etaBadge}>
+              <Text style={s.etaBadgeText}>{etaLabel}</Text>
+            </View>
+          ) : null}
+
+          {r.rating != null && Number(r.rating) > 0 && (
+            <View style={s.ratingBadge}>
+              <StarIcon size={11} color="#FFFFFF" />
+              <Text style={s.ratingBadgeText}>{Number(r.rating).toFixed(1)}</Text>
+            </View>
+          )}
+        </View>
+
+        <View style={s.gridCardBody}>
+          <Text style={[s.gridCardTitle, !isOpen && { color: THEME.inkMuted }]} numberOfLines={1}>
+            {r.name}
+          </Text>
+          <Text style={s.gridCardSub} numberOfLines={1}>
+            {(r.cuisine ?? []).slice(0, 2).join(' · ') || 'Restaurant'}
+          </Text>
+          <View style={s.gridCardFooter}>
+            {distLabel ? (
+              <Text style={s.gridMetaText}>{distLabel}</Text>
+            ) : (
+              <Text style={s.gridMetaText}>{r.numReviews ? `${r.numReviews} reviews` : 'Nearby'}</Text>
+            )}
+            <Text style={[s.gridStatusText, { color: isOpen ? THEME.red : THEME.inkMuted }]}>
+              {isOpen ? 'Order now' : 'View menu'}
+            </Text>
+          </View>
+        </View>
+      </TouchableOpacity>
+    );
+  };
+
+  const renderItemGridCard = (it: any, idx: number) => {
+    const imgUrl = it.images?.[0] || it.image;
+    const rId = it.restaurant?.restaurantId || it.restaurant?._id || it.restaurantId;
+    const rName = it.restaurant?.name || it.restaurantName || 'Restaurant';
+    const price = it.effectivePrice ?? it.price ?? 0;
+
+    return (
+      <TouchableOpacity
+        key={`item-${it._id || idx}`}
+        style={s.gridCard}
+        onPress={() => rId && onOpenRestaurant(rId, it._id)}
+        activeOpacity={0.88}
+      >
+        <View style={s.gridImageWrap}>
+          {imgUrl ? (
+            <Image source={{ uri: imgUrl }} style={s.gridImage} resizeMode="cover" />
+          ) : (
+            <LinearGradient colors={[THEME.redSoft, '#FFE4E6']} style={s.gridImageFallback}>
+              <Text style={{ fontSize: 30 }}>🍽️</Text>
+            </LinearGradient>
+          )}
+          <View style={s.vegBadge}>
+            <View style={[s.vegDot, { backgroundColor: it.isVeg ? '#16A34A' : THEME.red }]} />
+          </View>
+          <View style={s.priceTag}>
+            <Text style={s.priceTagText}>₹{price}</Text>
+          </View>
+        </View>
+
+        <View style={s.gridCardBody}>
+          <Text style={s.gridCardTitle} numberOfLines={1}>
+            {it.name}
+          </Text>
+          <Text style={s.gridCardSub} numberOfLines={1}>
+            {rName}
+          </Text>
+          <View style={s.gridCardFooter}>
+            <Text style={s.gridMetaText} numberOfLines={1}>
+              {it.category || 'Popular'}
+            </Text>
+            <Text style={[s.gridStatusText, { color: THEME.red }]}>Add +</Text>
+          </View>
+        </View>
+      </TouchableOpacity>
+    );
+  };
 
   return (
     <View style={s.root}>
@@ -216,39 +384,43 @@ export function UserHomeTab({ idToken, userName, cartItemCount = 0, onOpenRestau
         />
       )}
 
-      {/* ── Header ─────────────────────────────────────────── */}
+      {/* ── Clean Light Header ───────────────────────────────────── */}
       <View style={s.header}>
         <View style={s.headerLeft}>
-          <Image
-            source={require('../../assets/images/townpulse_logo.png')}
-            style={s.brandLogo}
-            resizeMode="contain"
-          />
-          <LocationPinIcon size={28} color="#F5A623" />
+          <View style={s.brandLogoWrap}>
+            <Image
+              source={require('../../../assets/images/logo.png')}
+              style={s.brandLogo}
+              resizeMode="contain"
+            />
+          </View>
+          <LocationPinIcon size={22} color={THEME.red} />
           <View style={s.headerLocationCol}>
-            <Text style={s.deliveryLabel}>Delivery to</Text>
+            <Text style={s.deliveryLabel}>DELIVERING TO</Text>
             <TouchableOpacity
               style={s.locationRow}
-              activeOpacity={0.7}
+              activeOpacity={0.75}
               onPress={() => setLocationSelectorVisible(true)}
             >
-              <Text style={s.locationText} numberOfLines={1}>{locationAddress}</Text>
-              <ChevronDownIcon size={16} color="#F5A623" />
+              <Text style={s.locationText} numberOfLines={1}>
+                {locationAddress}
+              </Text>
+              <ChevronDownIcon size={15} color={THEME.red} />
             </TouchableOpacity>
           </View>
         </View>
 
         <View style={s.headerRight}>
-          <TouchableOpacity style={s.iconBtn} onPress={onOpenCart} activeOpacity={0.7}>
-            <CartIcon size={22} color="#1C2434" />
-            {cartItemCount ? (cartItemCount > 0 ? (
+          <TouchableOpacity style={s.iconBtn} onPress={onOpenCart} activeOpacity={0.75}>
+            <CartIcon size={20} color={THEME.dark} />
+            {cartItemCount > 0 ? (
               <View style={s.cartBadge}>
                 <Text style={s.cartBadgeText}>{cartItemCount}</Text>
               </View>
-            ) : null) : null}
+            ) : null}
           </TouchableOpacity>
-          <TouchableOpacity style={s.iconBtn} onPress={onOpenProfile} activeOpacity={0.7}>
-            <ProfileIcon size={22} color="#1C2434" />
+          <TouchableOpacity style={s.iconBtn} onPress={onOpenProfile} activeOpacity={0.75}>
+            <ProfileIcon size={20} color={THEME.dark} />
           </TouchableOpacity>
         </View>
       </View>
@@ -256,38 +428,49 @@ export function UserHomeTab({ idToken, userName, cartItemCount = 0, onOpenRestau
       <ScrollView
         style={s.scroll}
         contentContainerStyle={s.scrollContent}
-        showsVerticalScrollIndicator={false}>
-
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={() => {
+              setRefreshing(true);
+              loadData();
+            }}
+            tintColor={THEME.red}
+          />
+        }
+      >
         {/* ── Search Bar ────────────────────────────────────────────── */}
         <View style={s.searchContainer}>
-          <TouchableOpacity style={s.searchBox} onPress={() => setSearchVisible(true)}>
-            <SearchIcon size={18} color="#1C2434" />
-            <Text style={s.searchPlaceholder}>Search drink, food...</Text>
+          <TouchableOpacity style={s.searchBox} onPress={() => setSearchVisible(true)} activeOpacity={0.85}>
+            <SearchIcon size={18} color={THEME.red} />
+            <Text style={s.searchPlaceholder}>Search dishes, restaurants...</Text>
           </TouchableOpacity>
         </View>
 
         {loading ? (
-          <View style={s.loadingBox}><ActivityIndicator color="#F5A623" size="large" /></View>
+          <View style={s.loadingBox}>
+            <ActivityIndicator color={THEME.red} size="large" />
+          </View>
         ) : (
           <>
-            {/* ── Banner Carousel (Blinkit / Zomato style) ──────────────────────────── */}
+            {/* ── Interactive Banner Carousel ──────────────────────── */}
             {banners.length > 0 && (
               <View style={s.bannerSection}>
                 <FlatList
                   ref={bannerRef}
                   data={banners}
-                  keyExtractor={item => item.id || item._id}
+                  keyExtractor={(item, idx) => item.id || item._id || String(idx)}
+                  getItemLayout={(_, index) => ({
+                    length: BANNER_W + 14,
+                    offset: (BANNER_W + 14) * index,
+                    index,
+                  })}
                   renderItem={({ item }) => (
                     <TouchableOpacity
                       activeOpacity={0.92}
                       style={[s.bannerSlide, { width: BANNER_W }]}
-                      onPress={() => {
-                        if (item.linkType === 'RESTAURANT' && item.linkId) {
-                          onOpenRestaurant(item.linkId);
-                        } else if (item.linkType === 'EXTERNAL' && item.linkId) {
-                          Linking.openURL(item.linkId).catch(() => {});
-                        }
-                      }}
+                      onPress={() => handleBannerPress(item)}
                     >
                       {item.imageUrl ? (
                         <Image
@@ -297,9 +480,9 @@ export function UserHomeTab({ idToken, userName, cartItemCount = 0, onOpenRestau
                         />
                       ) : (
                         <LinearGradient
-                          colors={item.gradient ?? ['#F5A623', '#F7C948']}
+                          colors={item.gradient ?? [THEME.dark, THEME.red]}
                           start={{ x: 0, y: 0 }}
-                          end={{ x: 1, y: 0 }}
+                          end={{ x: 1, y: 1 }}
                           style={s.bannerFallbackGrad}
                         >
                           <Text style={s.bannerTitle}>{item.title}</Text>
@@ -308,12 +491,17 @@ export function UserHomeTab({ idToken, userName, cartItemCount = 0, onOpenRestau
                       )}
                       {item.title && item.imageUrl ? (
                         <LinearGradient
-                          colors={['transparent', 'rgba(0,0,0,0.65)']}
+                          colors={['transparent', 'rgba(24,24,27,0.78)']}
                           style={s.bannerOverlay}
                         >
                           <Text style={s.bannerOverlayTitle} numberOfLines={1}>
                             {item.title}
                           </Text>
+                          {item.subtitle ? (
+                            <Text style={s.bannerOverlaySub} numberOfLines={1}>
+                              {item.subtitle}
+                            </Text>
+                          ) : null}
                         </LinearGradient>
                       ) : null}
                     </TouchableOpacity>
@@ -321,26 +509,35 @@ export function UserHomeTab({ idToken, userName, cartItemCount = 0, onOpenRestau
                   horizontal
                   pagingEnabled
                   showsHorizontalScrollIndicator={false}
-                  snapToInterval={BANNER_W + 16}
+                  snapToInterval={BANNER_W + 14}
                   decelerationRate="fast"
-                  ItemSeparatorComponent={() => <View style={{ width: 16 }} />}
+                  ItemSeparatorComponent={() => <View style={{ width: 14 }} />}
                   onMomentumScrollEnd={e => {
-                    const idx = Math.round(e.nativeEvent.contentOffset.x / (BANNER_W + 16));
-                    setActiveBannerIdx(idx);
+                    const idx = Math.round(e.nativeEvent.contentOffset.x / (BANNER_W + 14));
+                    setActiveBannerIdx(Math.max(0, Math.min(idx, banners.length - 1)));
                   }}
                 />
-                <View style={s.dotsRow}>
-                  {banners.map((_, i) => (
-                    <View key={i} style={[s.dot, i === activeBannerIdx && s.dotActive]} />
-                  ))}
-                </View>
+                {banners.length > 1 && (
+                  <View style={s.dotsRow}>
+                    {banners.map((_, i) => (
+                      <TouchableOpacity
+                        key={i}
+                        onPress={() => {
+                          setActiveBannerIdx(i);
+                          bannerRef.current?.scrollToIndex({ index: i, animated: true });
+                        }}
+                        style={[s.dot, i === activeBannerIdx && s.dotActive]}
+                      />
+                    ))}
+                  </View>
+                )}
               </View>
             )}
 
-            {/* ── Filter Pills ───────────────────────────── */}
+            {/* ── Filter Pills ─────────────────────────────────────── */}
             <View style={s.filterPillSection}>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.filterPillRow}>
-                {['Near you', 'Hot Food', 'Promotion', 'Top rated'].map((filter) => {
+                {['All', 'Open now', 'Top rated', 'Fast delivery', 'Pure veg'].map(filter => {
                   const isActive = activeFilter === filter;
                   return (
                     <TouchableOpacity
@@ -356,143 +553,105 @@ export function UserHomeTab({ idToken, userName, cartItemCount = 0, onOpenRestau
               </ScrollView>
             </View>
 
-            {/* ── Top Discounts ─────────────────────────────── */}
-            <View style={s.section}>
-              <View style={s.sectionHeader}>
-                <Text style={s.sectionTitle}>Top discounts</Text>
-                <TouchableOpacity>
-                  <ArrowRightIcon size={20} color="#6B7280" />
-                </TouchableOpacity>
-              </View>
-              <Text style={s.sectionSubtitle}>Best deals near you</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 16, paddingRight: 24 }}>
-                {restaurants.slice(0, 6).map(r => {
-                  const bannerImg = Array.isArray(r.banner) ? r.banner[0] : r.banner;
-                  return (
-                    <TouchableOpacity key={`disc-${r._id}`} style={s.discountCard} onPress={() => onOpenRestaurant(r.restaurantId)} activeOpacity={0.88}>
-                      <View style={s.discountImageBox}>
-                        {bannerImg ? (
-                          <Image source={{ uri: bannerImg }} style={s.discountImage} resizeMode="cover" />
-                        ) : (
-                          <View style={[s.discountImagePlaceholder]}>
-                            <Text style={s.discountImageLetter}>{(r.name ?? 'R')[0]}</Text>
-                          </View>
-                        )}
-                        <View style={s.promoBadge}>
-                          <Text style={s.promoBadgeText}>PROMO</Text>
-                        </View>
-                      </View>
-                      <Text style={s.discountName} numberOfLines={1}>{r.name}</Text>
-                      <Text style={s.discountCuisine} numberOfLines={1}>{(r.cuisine ?? []).slice(0, 2).join(' · ') || 'Restaurant'}</Text>
-                      <View style={s.discountMeta}>
-                        <StarIcon size={14} color="#F5A623" />
-                        <Text style={s.discountRating}>{Number(r.rating || 4.5).toFixed(1)}</Text>
-                        <Text style={s.discountReviews}>(100+)</Text>
-                      </View>
-                    </TouchableOpacity>
-                  );
-                })}
-              </ScrollView>
-            </View>
-
-            {/* ── Top Voucher ──────────────────────────────── */}
-            {coupons.length > 0 ? (
+            {/* ── Popular Dishes Grid (Real Items) ─────────────────── */}
+            {popularItems.length > 0 && (
               <View style={s.section}>
                 <View style={s.sectionHeader}>
                   <View>
-                    <Text style={s.sectionTitle}>Top voucher</Text>
-                    <Text style={s.sectionSubtitle}>We have {coupons.length} discount codes</Text>
+                    <Text style={s.sectionTitle}>Popular dishes</Text>
+                    <Text style={s.sectionSubtitle}>Picked fresh from nearby kitchens</Text>
                   </View>
-                  <ArrowRightIcon size={20} color="#9CA3AF" />
+                  <TouchableOpacity style={s.seeAllBtn} onPress={() => setSeeAllMode('items')} activeOpacity={0.75}>
+                    <Text style={s.seeAllText}>See all</Text>
+                    <ArrowRightIcon size={14} color={THEME.red} />
+                  </TouchableOpacity>
                 </View>
-                <View style={s.voucherGrid}>
-                  {coupons.slice(0, 4).map((coupon, idx) => {
-                    const remaining = coupon.usageLimit ? Math.max(0, coupon.usageLimit - (coupon.usageCount || 0)) : 40;
+
+                <View style={s.gridWrap}>
+                  {popularItems.slice(0, 4).map((it, idx) => renderItemGridCard(it, idx))}
+                </View>
+              </View>
+            )}
+
+            {/* ── Coupons / Vouchers Strip ─────────────────────────── */}
+            {coupons.length > 0 && (
+              <View style={s.section}>
+                <View style={s.sectionHeader}>
+                  <View>
+                    <Text style={s.sectionTitle}>Active offers</Text>
+                    <Text style={s.sectionSubtitle}>{coupons.length} promo codes available</Text>
+                  </View>
+                </View>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12 }}>
+                  {coupons.slice(0, 6).map((coupon, idx) => {
+                    const remaining = coupon.usageLimit
+                      ? Math.max(0, coupon.usageLimit - (coupon.usageCount || 0))
+                      : null;
                     const isExhausted = remaining === 0;
 
                     return (
-                      <View key={coupon._id || idx} style={[s.voucherCard, isExhausted && s.voucherCardExhausted]}>
+                      <View
+                        key={coupon._id || idx}
+                        style={[s.voucherCard, isExhausted && s.voucherCardExhausted]}
+                      >
                         <View style={s.voucherCardLeft}>
                           <Text style={[s.voucherDiscount, isExhausted && s.voucherDiscountExhausted]}>
-                            {coupon.type === 'percent' ? `${coupon.discount}%` : `$${coupon.discount}`}
+                            {coupon.type === 'percent' ? `${coupon.discount}% OFF` : `₹${coupon.discount} OFF`}
                           </Text>
                           <Text style={s.voucherCode} numberOfLines={1}>
-                            Enter {coupon.code || 'PROMO'}
+                            Code: {coupon.code || 'PROMO'}
                           </Text>
                         </View>
-                        <View style={[s.voucherBadge, isExhausted && s.voucherBadgeExhausted]}>
-                          <Text style={s.voucherBadgeTxt}>X{remaining}</Text>
-                        </View>
+                        {remaining !== null && (
+                          <View style={[s.voucherBadge, isExhausted && s.voucherBadgeExhausted]}>
+                            <Text style={s.voucherBadgeTxt}>{remaining} left</Text>
+                          </View>
+                        )}
                       </View>
                     );
                   })}
-                </View>
+                </ScrollView>
               </View>
-            ) : null}
+            )}
 
-            {/* ── Near You / Filtered Items ─────────────────────────────────── */}
+            {/* ── Restaurants 2-Column Grid ────────────────────────── */}
             <View style={s.section}>
-              {restaurants.length === 0 ? (
+              <View style={s.sectionHeader}>
+                <View>
+                  <Text style={s.sectionTitle}>Restaurants near you</Text>
+                  <Text style={s.sectionSubtitle}>
+                    {filteredRestaurants.length} places ready to serve
+                  </Text>
+                </View>
+                {filteredRestaurants.length > 4 && (
+                  <TouchableOpacity
+                    style={s.seeAllBtn}
+                    onPress={() => setSeeAllMode('restaurants')}
+                    activeOpacity={0.75}
+                  >
+                    <Text style={s.seeAllText}>See all</Text>
+                    <ArrowRightIcon size={14} color={THEME.red} />
+                  </TouchableOpacity>
+                )}
+              </View>
+
+              {filteredRestaurants.length === 0 ? (
                 <View style={s.empty}>
-                  <Text style={{ fontSize: 36, marginBottom: 8 }}>📍</Text>
-                  <Text style={s.emptyTitle}>Townpulse is not at that place</Text>
-                  <Text style={s.emptySubText}>We will come soon</Text>
+                  <Text style={{ fontSize: 34, marginBottom: 8 }}>📍</Text>
+                  <Text style={s.emptyTitle}>No restaurants match this filter</Text>
+                  <Text style={s.emptySubText}>Try switching filters or changing your delivery area</Text>
                 </View>
               ) : (
-                restaurants.map((r, idx) => {
-                  const bannerImg = Array.isArray(r.banner) ? r.banner[0] : r.banner;
-                  const isOpen = statusMap[r.restaurantId] !== undefined ? statusMap[r.restaurantId] : r.isOpen !== false;
-                  const pastelBgs = ['#A7F3D0', '#FDE68A', '#DDD6FE', '#FBCFE8', '#BAE6FD'];
-                  const bg = pastelBgs[idx % pastelBgs.length];
-
-                  return (
-                    <TouchableOpacity
-                      key={`near-${r._id}`}
-                      style={s.nearCard}
-                      onPress={() => onOpenRestaurant(r.restaurantId)}
-                      activeOpacity={0.88}
-                    >
-                      <View style={[s.nearImageBox, { backgroundColor: bannerImg ? '#F3F4F6' : bg }]}>
-                        {bannerImg ? (
-                          <Image source={{ uri: bannerImg }} style={s.nearImage} resizeMode="cover" />
-                        ) : (
-                          <View style={s.nearImagePlaceholder}>
-                            <Text style={s.nearImageLetter}>{(r.name ?? 'R')[0]}</Text>
-                          </View>
-                        )}
-                        {!isOpen && (
-                          <View style={s.closedTag}>
-                            <View style={s.closedPill}>
-                              <Text style={s.closedTagText}>CLOSED</Text>
-                            </View>
-                          </View>
-                        )}
-                      </View>
-                      <View style={s.nearInfo}>
-                        <Text style={[s.nearName, !isOpen && { color: '#6B7280' }]} numberOfLines={1}>{r.name}</Text>
-                        <Text style={s.nearCuisine} numberOfLines={1}>{(r.cuisine ?? []).join(', ') || 'Restaurant'}</Text>
-                        <View style={s.nearMeta}>
-                          <StarIcon size={14} color="#F5A623" />
-                          <Text style={s.nearRating}>{Number(r.rating || 4.5).toFixed(1)}</Text>
-                          <Text style={s.nearReviews}>(100+)</Text>
-                          <Text style={{ color: '#D1D5DB', fontSize: 12 }}>|</Text>
-                          <LocationPinIcon size={14} color="#1C2434" />
-                          <Text style={s.nearDistance}>1.2km</Text>
-                          {!isOpen && (
-                            <Text style={s.closedViewHint}>· View menu</Text>
-                          )}
-                        </View>
-                      </View>
-                    </TouchableOpacity>
-                  );
-                })
+                <View style={s.gridWrap}>
+                  {filteredRestaurants.slice(0, 6).map((r, idx) => renderRestaurantGridCard(r, idx))}
+                </View>
               )}
             </View>
           </>
         )}
       </ScrollView>
 
-      {/* ── Active Order Banner ────────────────────────────────── */}
+      {/* ── Active Order Floating Banner ─────────────────────────── */}
       {activeOrder && (
         <TouchableOpacity
           style={s.activeOrderBanner}
@@ -506,32 +665,81 @@ export function UserHomeTab({ idToken, userName, cartItemCount = 0, onOpenRestau
             <View style={s.activeOrderTextWrap}>
               <Text style={s.activeOrderTitle}>
                 {(() => {
-                   const rId = activeOrder.restaurantId?._id || activeOrder.restaurantId;
-                   const r = restaurants.find(x => x.restaurantId === rId || x._id === rId);
-                   return r?.name ? `${r.name} Order` : 'Order in Progress';
+                  const rId = activeOrder.restaurantId?._id || activeOrder.restaurantId;
+                  const r = restaurants.find(x => x.restaurantId === rId || x._id === rId);
+                  return r?.name ? `${r.name} Order` : 'Order in Progress';
                 })()}
               </Text>
               <Text style={s.activeOrderDesc}>
-                {activeOrder.status === 'PREPARING' ? 'Kitchen is preparing your food' :
-                  activeOrder.status === 'OUT_FOR_DELIVERY' ? 'Partner is on the way!' : 'Waiting for confirmation'}
+                {activeOrder.status === 'PREPARING'
+                  ? 'Kitchen is preparing your food'
+                  : activeOrder.status === 'OUT_FOR_DELIVERY'
+                  ? 'Partner is on the way!'
+                  : 'Waiting for confirmation'}
               </Text>
-              {activeOrder.pricing?.total && (
-                <Text style={{ color: '#F5A623', fontSize: 12, fontWeight: '700', marginTop: 4 }}>
-                  Total: ₹{activeOrder.pricing.total} • {activeOrder.items?.length || 1} items
-                </Text>
-              )}
             </View>
             <ArrowRightIcon size={20} color="#FFF" />
           </View>
         </TouchableOpacity>
       )}
 
+      {/* ── "See All" Modal (Restaurants / Items) ────────────────── */}
+      <Modal
+        visible={seeAllMode !== null}
+        animationType="slide"
+        onRequestClose={() => setSeeAllMode(null)}
+      >
+        <View style={s.modalRoot}>
+          <View style={s.modalHeader}>
+            <TouchableOpacity style={s.modalBackBtn} onPress={() => setSeeAllMode(null)}>
+              <Text style={s.modalBackText}>‹</Text>
+            </TouchableOpacity>
+            <Text style={s.modalTitle}>
+              {seeAllMode === 'restaurants' ? 'All Restaurants' : 'Popular Dishes'}
+            </Text>
+            <TouchableOpacity
+              style={[
+                s.modalFilterPill,
+                ((seeAllMode === 'restaurants' && openOnlyRest) ||
+                  (seeAllMode === 'items' && vegOnlyItems)) &&
+                  s.modalFilterPillActive,
+              ]}
+              onPress={() => {
+                if (seeAllMode === 'restaurants') setOpenOnlyRest(v => !v);
+                else setVegOnlyItems(v => !v);
+              }}
+            >
+              <Text
+                style={[
+                  s.modalFilterText,
+                  ((seeAllMode === 'restaurants' && openOnlyRest) ||
+                    (seeAllMode === 'items' && vegOnlyItems)) &&
+                    { color: '#FFF' },
+                ]}
+              >
+                {seeAllMode === 'restaurants' ? 'Open Only' : 'Veg Only'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+
+          <ScrollView contentContainerStyle={s.modalScroll} showsVerticalScrollIndicator={false}>
+            <View style={s.gridWrap}>
+              {seeAllMode === 'restaurants'
+                ? modalRestaurants.map((r, idx) => renderRestaurantGridCard(r, idx))
+                : modalItems.map((it, idx) => renderItemGridCard(it, idx))}
+            </View>
+          </ScrollView>
+        </View>
+      </Modal>
+
       <LocationSelectorModal
         visible={locationSelectorVisible}
         idToken={idToken}
         onClose={() => setLocationSelectorVisible(false)}
-        onSelect={(addr) => {
-          setLocationAddress(addr.name === 'Current Location' ? addr.fullAddress : `${addr.name} - ${addr.fullAddress}`);
+        onSelect={addr => {
+          setLocationAddress(
+            addr.name === 'Current Location' ? addr.fullAddress : `${addr.name} - ${addr.fullAddress}`,
+          );
           setDeliveryAddress(addr);
           setLocationSelectorVisible(false);
         }}
@@ -540,365 +748,345 @@ export function UserHomeTab({ idToken, userName, cartItemCount = 0, onOpenRestau
   );
 }
 
-// ── Styles ────────────────────────────────────────────────────────────────────
 const s = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#F7F8FA' },
+  root: { flex: 1, backgroundColor: THEME.bg },
 
   // Header
   header: {
-    backgroundColor: '#ffbb00ea',
+    backgroundColor: '#FFFFFF',
     paddingTop: 48,
     paddingHorizontal: 20,
     paddingBottom: 12,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    borderBottomWidth: 1,
+    borderBottomColor: '#F4F4F5',
   },
-  brandLogo: { width: 34, height: 34, borderRadius: 8 },
-  headerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    flex: 1,
-  },
-  headerLocationCol: { flex: 1 },
-  deliveryLabel: {
-    color: '#9CA3AF',
-    fontSize: 11,
-    fontWeight: '500',
-    textTransform: 'uppercase',
-    letterSpacing: 0.5,
-  },
-  locationRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    marginTop: 2,
-  },
-  locationText: {
-    color: '#1C2434',
-    fontSize: 15,
-    fontWeight: '700',
-    maxWidth: SCREEN_W * 0.5,
-  },
-  headerRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  iconBtn: {
-    width: 42,
-    height: 42,
-    backgroundColor: '#F9FAFB',
-    borderRadius: 21,
+  brandLogoWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    backgroundColor: '#8D0124',
     justifyContent: 'center',
     alignItems: 'center',
-    position: 'relative',
+    padding: 3,
+  },
+  brandLogo: { width: '100%', height: '100%' },
+  headerLeft: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },
+  headerLocationCol: { flex: 1 },
+  deliveryLabel: { fontSize: 9, color: THEME.red, fontWeight: '800', letterSpacing: 0.7 },
+  locationRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 1 },
+  locationText: { fontSize: 13, fontWeight: '800', color: THEME.ink, maxWidth: 185 },
+  headerRight: { flexDirection: 'row', gap: 8 },
+  iconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: '#F4F4F5',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   cartBadge: {
     position: 'absolute',
-    top: -2,
-    right: -2,
-    backgroundColor: '#EF4444',
-    width: 18,
+    top: -4,
+    right: -4,
+    backgroundColor: THEME.red,
+    minWidth: 18,
     height: 18,
     borderRadius: 9,
     justifyContent: 'center',
     alignItems: 'center',
+    paddingHorizontal: 4,
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
   },
-  cartBadgeText: {
-    color: '#FFF',
-    fontSize: 10,
-    fontWeight: '800',
-  },
+  cartBadgeText: { color: '#FFF', fontSize: 10, fontWeight: '900' },
 
-  filterPillSection: { marginBottom: 24, paddingLeft: 20 },
-  filterPillRow: { gap: 12, paddingRight: 20 },
-  filterPill: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 8,
-    backgroundColor: 'transparent',
-  },
-  filterPillActive: {
-    backgroundColor: '#DBEAFE',
-  },
-  filterPillTxt: {
-    fontSize: 14,
-    color: '#4B5563',
-    fontWeight: '600',
-  },
-  filterPillTxtActive: {
-    color: '#2563EB',
-  },
+  scroll: { flex: 1 },
+  scrollContent: { paddingBottom: 110 },
+  loadingBox: { paddingVertical: 80, alignItems: 'center' },
 
-  searchContainer: { paddingHorizontal: 20, marginBottom: 24 },
+  // Search
+  searchContainer: { paddingHorizontal: 20, paddingTop: 14, paddingBottom: 10 },
   searchBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#F3F4F6',
-    borderRadius: 8,
-    paddingHorizontal: 16,
-    height: 48,
-    gap: 12,
-  },
-  searchPlaceholder: { color: '#6B7280', fontSize: 14, fontWeight: '500' },
-
-  scroll: { flex: 1 },
-  scrollContent: { paddingBottom: 100 },
-
-  bannerSection: { marginBottom: 24 },
-  bannerSlide: {
-    height: 155,
-    borderRadius: 16,
-    overflow: 'hidden',
-    marginLeft: 20,
-    backgroundColor: '#F3F4F6',
-    elevation: 4,
+    backgroundColor: THEME.card,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    gap: 10,
+    borderWidth: 1,
+    borderColor: '#E4E4E7',
+    elevation: 2,
     shadowColor: '#000',
-    shadowOpacity: 0.12,
+    shadowOpacity: 0.04,
     shadowRadius: 8,
-    shadowOffset: { width: 0, height: 4 },
+    shadowOffset: { width: 0, height: 2 },
   },
-  bannerImageFull: {
-    width: '100%',
-    height: '100%',
-    borderRadius: 16,
+  searchPlaceholder: { color: THEME.inkMuted, fontSize: 14, fontWeight: '500' },
+
+  // Banner
+  bannerSection: { marginTop: 6, marginBottom: 8, paddingHorizontal: 20 },
+  bannerSlide: {
+    height: 158,
+    borderRadius: 18,
+    overflow: 'hidden',
+    backgroundColor: THEME.dark,
   },
-  bannerFallbackGrad: {
-    width: '100%',
-    height: '100%',
-    borderRadius: 16,
-    padding: 20,
-    justifyContent: 'center',
-  },
+  bannerImageFull: { width: '100%', height: '100%' },
+  bannerFallbackGrad: { flex: 1, justifyContent: 'center', paddingHorizontal: 20 },
+  bannerTitle: { fontSize: 20, fontWeight: '900', color: '#FFFFFF' },
+  bannerSub: { fontSize: 13, color: '#FFE4E6', marginTop: 4, fontWeight: '600' },
   bannerOverlay: {
     position: 'absolute',
     bottom: 0,
     left: 0,
     right: 0,
     paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderBottomLeftRadius: 16,
-    borderBottomRightRadius: 16,
+    paddingVertical: 12,
   },
-  bannerOverlayTitle: {
-    fontSize: 15,
-    fontWeight: '800',
-    color: '#FFF',
-    letterSpacing: 0.3,
-  },
-  bannerTextCol: { flex: 1, justifyContent: 'center' },
-  bannerTitle: { fontSize: 22, fontWeight: '900', color: '#FFF', marginBottom: 4 },
-  bannerSub: { fontSize: 13, color: '#FFF', opacity: 0.9, fontWeight: '500' },
-  dotsRow: { flexDirection: 'row', justifyContent: 'center', marginTop: 12, gap: 6, paddingRight: 20 },
-  dot: { height: 5, width: 6, borderRadius: 3, backgroundColor: '#E5E7EB' },
-  dotActive: { backgroundColor: '#F5A623', width: 22, borderRadius: 3 },
+  bannerOverlayTitle: { color: '#FFF', fontSize: 15, fontWeight: '800' },
+  bannerOverlaySub: { color: '#E4E4E7', fontSize: 11, fontWeight: '500', marginTop: 2 },
+  dotsRow: { flexDirection: 'row', justifyContent: 'center', gap: 6, marginTop: 10 },
+  dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#D4D4D8' },
+  dotActive: { width: 20, backgroundColor: THEME.red },
 
-  categorySection: { marginBottom: 24, paddingLeft: 20 },
-  categoryRow: { gap: 20, paddingRight: 20 },
-  categoryItem: { alignItems: 'center', width: 60 },
-  categoryCircle: {
-    width: 54,
-    height: 54,
-    borderRadius: 27,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 8,
+  // Filter Pills
+  filterPillSection: { marginTop: 6, marginBottom: 4 },
+  filterPillRow: { paddingHorizontal: 20, gap: 8 },
+  filterPill: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: THEME.card,
+    borderWidth: 1,
+    borderColor: '#E4E4E7',
   },
-  categoryLabel: { fontSize: 12, color: '#374151', fontWeight: '600', textAlign: 'center' },
+  filterPillActive: { backgroundColor: THEME.red, borderColor: THEME.red },
+  filterPillTxt: { fontSize: 12, fontWeight: '700', color: THEME.inkMuted },
+  filterPillTxtActive: { color: '#FFFFFF' },
 
-  section: { marginBottom: 28, paddingHorizontal: 20 },
+  // Sections
+  section: { marginTop: 20, paddingHorizontal: 20 },
   sectionHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 4,
+    marginBottom: 12,
   },
-  sectionTitle: { fontSize: 20, fontWeight: '900', color: '#1C2434' },
-  sectionSubtitle: { fontSize: 13, color: '#9CA3AF', fontWeight: '500', marginBottom: 16 },
-
-  loadingBox: { paddingTop: 80, alignItems: 'center' },
-
-  discountCard: {
-    width: 160,
-    backgroundColor: '#FFF',
-    borderRadius: 16,
-    overflow: 'hidden',
-  },
-  discountImageBox: {
-    height: 110,
-    borderRadius: 16,
-    overflow: 'hidden',
-    position: 'relative',
-  },
-  discountImage: { width: '100%', height: '100%' },
-  discountImagePlaceholder: {
-    width: '100%',
-    height: '100%',
-    backgroundColor: '#F3F4F6',
-    justifyContent: 'center',
+  sectionTitle: { fontSize: 18, fontWeight: '900', color: THEME.ink },
+  sectionSubtitle: { fontSize: 12, color: THEME.inkMuted, marginTop: 2, fontWeight: '500' },
+  seeAllBtn: {
+    flexDirection: 'row',
     alignItems: 'center',
+    gap: 4,
+    backgroundColor: THEME.redSoft,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: THEME.redBorder,
   },
-  discountImageLetter: { fontSize: 32, fontWeight: '900', color: '#D1D5DB' },
-  promoBadge: {
-    position: 'absolute',
-    top: 8,
-    left: 8,
-    backgroundColor: '#EF4444',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  promoBadgeText: { color: '#FFF', fontSize: 10, fontWeight: '800' },
-  discountName: { fontSize: 14, fontWeight: '800', color: '#1C2434', marginTop: 8 },
-  discountCuisine: { fontSize: 12, color: '#9CA3AF', marginTop: 2, marginBottom: 6 },
-  discountMeta: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  discountRating: { fontSize: 13, fontWeight: '800', color: '#1C2434' },
-  discountReviews: { fontSize: 12, color: '#9CA3AF' },
+  seeAllText: { fontSize: 12, fontWeight: '800', color: THEME.red },
 
-  voucherGrid: {
+  // 2-Column Modern Grid
+  gridWrap: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 12,
   },
-  voucherCard: {
-    width: (SCREEN_W - 52) / 2,
-    height: 74,
-    backgroundColor: '#FDBA74',
-    borderRadius: 8,
-    flexDirection: 'row',
-    position: 'relative',
-  },
-  voucherCardExhausted: {
-    backgroundColor: '#D1D5DB',
-  },
-  voucherCardLeft: {
-    flex: 1,
-    backgroundColor: '#FFF',
-    borderTopLeftRadius: 8,
-    borderBottomLeftRadius: 8,
-    borderTopRightRadius: 16,
-    borderBottomRightRadius: 4,
-    marginTop: 2,
-    marginBottom: 2,
-    marginLeft: 2,
-    marginRight: 28,
-    paddingLeft: 12,
-    justifyContent: 'center',
-  },
-  voucherDiscount: {
-    fontSize: 22,
-    fontWeight: '900',
-    color: '#F97316',
-  },
-  voucherDiscountExhausted: {
-    color: '#6B7280',
-  },
-  voucherCode: {
-    fontSize: 9,
-    color: '#111',
-    fontWeight: '600',
-    marginTop: 2,
-  },
-  voucherBadge: {
-    position: 'absolute',
-    top: 6,
-    right: 6,
-    backgroundColor: '#EA580C',
-    borderRadius: 6,
-    paddingHorizontal: 5,
-    paddingVertical: 2,
-  },
-  voucherBadgeExhausted: {
-    backgroundColor: '#9CA3AF',
-  },
-  voucherBadgeTxt: {
-    color: '#FFF',
-    fontSize: 8,
-    fontWeight: '800',
-  },
-
-  nearCard: {
-    flexDirection: 'row',
-    backgroundColor: '#FFF',
-    marginBottom: 16,
-    alignItems: 'center',
-    gap: 16,
-  },
-  nearImageBox: {
-    width: 80,
-    height: 80,
-    borderRadius: 8,
+  gridCard: {
+    width: GRID_CARD_W,
+    backgroundColor: THEME.card,
+    borderRadius: 16,
     overflow: 'hidden',
-    position: 'relative',
+    borderWidth: 1,
+    borderColor: '#F4F4F5',
+    elevation: 2,
+    shadowColor: '#000',
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
   },
-  nearImage: { width: '100%', height: '100%' },
-  nearImagePlaceholder: {
-    width: '100%',
-    height: '100%',
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: 'transparent',
-  },
-  nearImageLetter: { fontSize: 32, fontWeight: '900', color: '#4B5563' },
-  closedTag: {
-    position: 'absolute',
-    top: 0, left: 0, right: 0, bottom: 0,
-    backgroundColor: 'rgba(17,24,39,0.58)',
+  gridImageWrap: { width: '100%', height: 118, backgroundColor: '#F4F4F5', position: 'relative' },
+  gridImage: { width: '100%', height: '100%' },
+  gridImageFallback: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  gridImageLetter: { fontSize: 32, fontWeight: '900', color: '#FFFFFF' },
+  closedOverlay: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: 'rgba(24,24,27,0.62)',
     justifyContent: 'center',
     alignItems: 'center',
   },
   closedPill: {
-    backgroundColor: '#EF4444',
+    backgroundColor: THEME.red,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 6,
+  },
+  closedPillText: { color: '#FFFFFF', fontSize: 10, fontWeight: '900', letterSpacing: 0.6 },
+  etaBadge: {
+    position: 'absolute',
+    bottom: 8,
+    left: 8,
+    backgroundColor: 'rgba(24,24,27,0.84)',
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 6,
   },
-  closedTagText: { color: '#FFFFFF', fontSize: 9, fontWeight: '900', letterSpacing: 0.6 },
-  closedViewHint: { color: '#EF4444', fontSize: 11, fontWeight: '700', marginLeft: 4 },
-  nearInfo: { flex: 1 },
-  nearName: { fontSize: 15, fontWeight: '800', color: '#1C2434', marginBottom: 2 },
-  nearCuisine: { fontSize: 12, color: '#9CA3AF', marginBottom: 6 },
-  nearMeta: { flexDirection: 'row', alignItems: 'center', gap: 4 },
-  nearRating: { fontSize: 13, fontWeight: '800', color: '#1C2434' },
-  nearReviews: { fontSize: 12, color: '#9CA3AF' },
-  nearDot: { width: 3, height: 3, borderRadius: 2, backgroundColor: '#D1D5DB', marginHorizontal: 4 },
-  nearDistance: { fontSize: 12, color: '#6B7280', fontWeight: '500' },
-
-  empty: { alignItems: 'center', paddingVertical: 40, paddingHorizontal: 20, backgroundColor: '#F9FAFB', borderRadius: 16 },
-  emptyTitle: { color: '#1F2937', fontSize: 16, fontWeight: '700', textAlign: 'center', marginBottom: 4 },
-  emptySubText: { color: '#6B7280', fontSize: 13, fontWeight: '500', textAlign: 'center' },
-  emptyText: { color: '#9CA3AF', fontSize: 14 },
-
-  activeOrderBanner: {
+  etaBadgeText: { color: '#FFFFFF', fontSize: 10, fontWeight: '700' },
+  ratingBadge: {
     position: 'absolute',
-    bottom: 20,
-    left: 20,
-    right: 20,
-    backgroundColor: '#1C2434',
-    borderRadius: 16,
-    padding: 16,
-    shadowColor: '#000',
-    shadowOpacity: 0.15,
-    shadowRadius: 10,
-    elevation: 6,
-    shadowOffset: { width: 0, height: 4 },
+    top: 8,
+    right: 8,
+    backgroundColor: THEME.dark,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 8,
   },
-  activeOrderContent: {
+  ratingBadgeText: { color: '#FFFFFF', fontSize: 10, fontWeight: '800' },
+  vegBadge: {
+    position: 'absolute',
+    top: 8,
+    left: 8,
+    width: 18,
+    height: 18,
+    borderRadius: 4,
+    backgroundColor: '#FFFFFF',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  vegDot: { width: 8, height: 8, borderRadius: 4 },
+  priceTag: {
+    position: 'absolute',
+    bottom: 8,
+    right: 8,
+    backgroundColor: THEME.dark,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+  },
+  priceTagText: { color: '#FFFFFF', fontSize: 11, fontWeight: '900' },
+  gridCardBody: { padding: 10 },
+  gridCardTitle: { fontSize: 14, fontWeight: '800', color: THEME.ink },
+  gridCardSub: { fontSize: 11, color: THEME.inkMuted, marginTop: 2, fontWeight: '500' },
+  gridCardFooter: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 8,
+    paddingTop: 6,
+    borderTopWidth: 1,
+    borderTopColor: '#F4F4F5',
+  },
+  gridMetaText: { fontSize: 11, color: THEME.inkMuted, fontWeight: '600', flex: 1 },
+  gridStatusText: { fontSize: 11, fontWeight: '800' },
+
+  // Vouchers
+  voucherCard: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    backgroundColor: THEME.dark,
+    borderRadius: 14,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    minWidth: 180,
+    gap: 12,
   },
+  voucherCardExhausted: { opacity: 0.5 },
+  voucherCardLeft: { flex: 1 },
+  voucherDiscount: { fontSize: 15, fontWeight: '900', color: THEME.redLight },
+  voucherDiscountExhausted: { color: '#A1A1AA' },
+  voucherCode: { fontSize: 11, color: '#E4E4E7', marginTop: 2, fontWeight: '600' },
+  voucherBadge: {
+    backgroundColor: THEME.red,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  voucherBadgeExhausted: { backgroundColor: '#52525B' },
+  voucherBadgeTxt: { color: '#FFFFFF', fontSize: 10, fontWeight: '800' },
+
+  // Empty
+  empty: {
+    alignItems: 'center',
+    paddingVertical: 36,
+    paddingHorizontal: 20,
+    backgroundColor: THEME.card,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#F4F4F5',
+  },
+  emptyTitle: { color: THEME.ink, fontSize: 15, fontWeight: '800', textAlign: 'center', marginBottom: 4 },
+  emptySubText: { color: THEME.inkMuted, fontSize: 12, textAlign: 'center' },
+
+  // Active order banner
+  activeOrderBanner: {
+    position: 'absolute',
+    bottom: 18,
+    left: 16,
+    right: 16,
+    backgroundColor: THEME.dark,
+    borderRadius: 16,
+    padding: 14,
+    elevation: 10,
+    shadowColor: '#000',
+    shadowOpacity: 0.25,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 4 },
+    borderWidth: 1,
+    borderColor: 'rgba(225,29,72,0.45)',
+  },
+  activeOrderContent: { flexDirection: 'row', alignItems: 'center', gap: 12 },
   activeOrderIconWrap: {
-    width: 40, height: 40,
-    backgroundColor: 'rgba(255,255,255,0.1)',
-    borderRadius: 20,
-    justifyContent: 'center', alignItems: 'center',
-    marginRight: 12,
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: THEME.red,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   activeOrderIcon: { fontSize: 20 },
   activeOrderTextWrap: { flex: 1 },
-  activeOrderTitle: { color: '#FFF', fontSize: 16, fontWeight: '800', marginBottom: 2 },
-  activeOrderDesc: { color: '#9CA3AF', fontSize: 13, fontWeight: '500' },
+  activeOrderTitle: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
+  activeOrderDesc: { color: '#D4D4D8', fontSize: 12, marginTop: 2 },
+
+  // See All Modal
+  modalRoot: { flex: 1, backgroundColor: THEME.bg },
+  modalHeader: {
+    backgroundColor: '#FFFFFF',
+    paddingTop: 48,
+    paddingHorizontal: 16,
+    paddingBottom: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#F4F4F5',
+  },
+  modalBackBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: '#F4F4F5',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  modalBackText: { color: THEME.ink, fontSize: 24, fontWeight: '700', marginTop: -2 },
+  modalTitle: { flex: 1, color: THEME.ink, fontSize: 17, fontWeight: '900' },
+  modalFilterPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: '#F4F4F5',
+  },
+  modalFilterPillActive: { backgroundColor: THEME.red },
+  modalFilterText: { color: THEME.ink, fontSize: 12, fontWeight: '700' },
+  modalScroll: { padding: 20, paddingBottom: 40 },
 });

@@ -86,7 +86,14 @@ export default function OrdersTab({ idToken, onOpenTracking, onOpenReview, onBac
 
   // Tabs state
   type TabType = 'Delivery' | 'History' | 'Rating';
+  type HistoryFilter = 'All' | 'Delivered' | 'Cancelled';
   const [activeTab, setActiveTab] = useState<TabType>('History');
+  const [historyFilter, setHistoryFilter] = useState<HistoryFilter>('All');
+
+  const isTerminalStatus = (status?: string) => {
+    const s = (status || '').toUpperCase();
+    return s === 'DELIVERED' || s === 'CANCELLED' || s === 'CANCELED' || s === 'REJECTED';
+  };
 
   // Search state
   const [isSearching, setIsSearching] = useState(false);
@@ -170,7 +177,7 @@ export default function OrdersTab({ idToken, onOpenTracking, onOpenReview, onBac
   useEffect(() => { fetchOrders(); }, [fetchOrders]);
 
   // Auto-refresh every 30s if there are active orders
-  const hasActiveOrders = orders.some(o => !['DELIVERED', 'CANCELLED'].includes(o.status));
+  const hasActiveOrders = orders.some(o => !isTerminalStatus(o.status));
   useEffect(() => {
     if (!hasActiveOrders) return;
     const interval = setInterval(fetchOrders, 30000);
@@ -198,16 +205,32 @@ export default function OrdersTab({ idToken, onOpenTracking, onOpenReview, onBac
       if (!matchOrderId && !matchItemName) return false;
     }
 
-    const isActive = !['DELIVERED', 'CANCELLED'].includes(o.status);
+    const upperStatus = (o.status || '').toUpperCase();
+    const isActive = !isTerminalStatus(upperStatus);
     if (activeTab === 'Delivery') return isActive;
-    if (activeTab === 'History') return !isActive;
-    if (activeTab === 'Rating') return o.status === 'DELIVERED' && !o.hasRated;
+    if (activeTab === 'History') {
+      if (isActive) return false;
+      if (historyFilter === 'Delivered') return upperStatus === 'DELIVERED';
+      if (historyFilter === 'Cancelled') return upperStatus !== 'DELIVERED';
+      return true;
+    }
+    if (activeTab === 'Rating') return upperStatus === 'DELIVERED' && !o.hasRated;
     return true;
   });
 
   const handleOrderPress = async (order: OrderDoc) => {
-    if (!['DELIVERED', 'CANCELLED'].includes(order.status)) {
+    const upperStatus = (order.status || '').toUpperCase();
+    if (!isTerminalStatus(upperStatus)) {
       onOpenTracking(order);
+      return;
+    }
+
+    if (upperStatus === 'CANCELLED' || upperStatus === 'CANCELED' || upperStatus === 'REJECTED') {
+      showToast({
+        type: 'info',
+        title: upperStatus === 'REJECTED' ? 'Order Rejected' : 'Order Cancelled',
+        body: `Order #${order.orderId.slice(-8)} was ${upperStatus === 'REJECTED' ? 'rejected by the restaurant' : 'cancelled'}.`,
+      });
       return;
     }
 
@@ -315,6 +338,23 @@ export default function OrdersTab({ idToken, onOpenTracking, onOpenReview, onBac
         </TouchableOpacity>
       </View>
 
+      {activeTab === 'History' && (
+        <View style={st.historyFilterRow}>
+          {(['All', 'Delivered', 'Cancelled'] as HistoryFilter[]).map(f => (
+            <TouchableOpacity
+              key={f}
+              style={[st.historyFilterChip, historyFilter === f && st.historyFilterChipActive]}
+              onPress={() => setHistoryFilter(f)}
+              activeOpacity={0.8}
+            >
+              <Text style={[st.historyFilterText, historyFilter === f && st.historyFilterTextActive]}>
+                {f}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      )}
+
       {/* ── LIST ─────────────────────────────────────────────────────────── */}
       <FlatList
         data={filteredOrders}
@@ -324,17 +364,23 @@ export default function OrdersTab({ idToken, onOpenTracking, onOpenReview, onBac
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#111" />}
         renderItem={({ item }) => {
           const firstItem = item.items[0]; // Assuming we only show the first item like the mockup
-          const isActive = !['DELIVERED', 'CANCELLED'].includes(item.status);
+          const upperStatus = (item.status || '').toUpperCase();
+          const isActive = !isTerminalStatus(upperStatus);
+          const isCancelled = upperStatus === 'CANCELLED' || upperStatus === 'CANCELED' || upperStatus === 'REJECTED';
           
-          let etaStr = "Delivered";
-          if (isActive) {
+          let etaStr = 'Delivered';
+          if (upperStatus === 'CANCELLED' || upperStatus === 'CANCELED') {
+            etaStr = 'Cancelled';
+          } else if (upperStatus === 'REJECTED') {
+            etaStr = 'Rejected';
+          } else if (isActive) {
             const etaMinutes = item.delivery?.tracking?.etaMinutes;
             if (etaMinutes) {
               const d = new Date();
               d.setMinutes(d.getMinutes() + etaMinutes);
               etaStr = `Est. Time ${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`;
             } else {
-              etaStr = "Preparing...";
+              etaStr = 'Preparing...';
             }
           }
 
@@ -383,8 +429,8 @@ export default function OrdersTab({ idToken, onOpenTracking, onOpenReview, onBac
               {/* ETA Pill Row & Cancel Action */}
               <View style={st.etaPillContainer}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <View style={st.etaPill}>
-                     <Text style={st.etaPillText}>{etaStr}</Text>
+                  <View style={[st.etaPill, isCancelled && st.cancelledPill]}>
+                     <Text style={[st.etaPillText, isCancelled && st.cancelledPillText]}>{etaStr}</Text>
                   </View>
                   {item.items.length > 1 && (
                     <Text style={st.moreItemsText}>+ {item.items.length - 1} more items</Text>
@@ -532,6 +578,35 @@ const st = StyleSheet.create({
     borderRadius: 8, alignSelf: 'flex-start'
   },
   etaPillText: { color: '#FFF', fontSize: 11, fontWeight: '700' },
+  cancelledPill: {
+    backgroundColor: '#FEE2E2',
+    borderWidth: 1,
+    borderColor: '#FECACA',
+  },
+  cancelledPillText: { color: '#DC2626' },
+  historyFilterRow: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 20,
+    paddingBottom: 10,
+  },
+  historyFilterChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: '#E5E7EB',
+  },
+  historyFilterChipActive: {
+    backgroundColor: '#111827',
+  },
+  historyFilterText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#4B5563',
+  },
+  historyFilterTextActive: {
+    color: '#FFFFFF',
+  },
   moreItemsText: { color: '#9CA3AF', fontSize: 12, fontWeight: '500' },
 
   cardCancelBtn: {
