@@ -426,8 +426,8 @@ function App(): React.JSX.Element {
     <SafeAreaProvider>
       <ToastProvider>
         <StatusBar
-          barStyle={screen === 'dashboard' ? 'dark-content' : 'light-content'}
-          backgroundColor={screen === 'splash' ? '#520612' : screen === 'dashboard' ? '#FFFFFF' : '#F5C116'}
+          barStyle={screen === 'splash' ? 'light-content' : 'dark-content'}
+          backgroundColor={screen === 'splash' ? theme.colors.splashTop : theme.colors.white}
         />
 
         {screen === 'splash' && (

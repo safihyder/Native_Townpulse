@@ -1,38 +1,48 @@
 export const theme = {
   colors: {
-    // Core palette
-    brandPrimary: '#F5C116',        // Golden yellow
-    brandPrimaryDark: '#D4A510',    // Darker gold
-    brandPrimarySoft: 'rgba(245,193,22,0.12)', // Subtle gold tint
-    brandAccent: '#F5C116',
-    brandAccentSoft: 'rgba(245,193,22,0.08)',
-    
-    // Backgrounds (Figma uses pure white for cards and backgrounds)
+    // Core palette (Light Red & Light Black)
+    brandPrimary: '#E11D48',        // Light Red / Crimson
+    brandPrimaryDark: '#8D0124',    // Deep Crimson
+    brandPrimarySoft: '#FFF1F2',    // Soft Rose tint
+    brandRedLight: '#FB7185',       // Highlight red on dark surfaces
+    brandRedBorder: '#FFE4E6',      // Subtle rose border
+    brandAccent: '#E11D48',
+    brandAccentSoft: 'rgba(225,29,72,0.08)',
+
+    // Splash & Launcher Crimson
+    splashTop: '#520612',
+    splashMid: '#8E0E22',
+    launcherBg: '#8D0124',
+
+    // Backgrounds
     brandCanvas: '#FFFFFF',         // Pure white background
-    brandCanvasDark: '#FAFAFA',     // Slightly darker background
+    brandCanvasDark: '#FAFAFA',     // Soft off-white canvas
     brandCard: '#FFFFFF',           // White cards
     brandCardLight: '#FFFFFF',      // Card bg
-    
-    // New Figma semantic colors
-    accentOrange: '#F5A623',
-    bgSoftPink: '#FFF5F0',
-    promoGreen: '#34C759',
-    headerYellow: '#F5C116',
 
-    // Text
-    ink900: '#111827',              // Primary text (dark on light)
-    ink700: '#374151',              // Secondary text
-    ink500: '#6B7280',              // Muted text
-    inkDark: '#121212',             // Dark text
+    // Legacy / semantic aliases updated to new theme
+    accentOrange: '#E11D48',
+    bgSoftPink: '#FFF1F2',
+    promoGreen: '#16A34A',
+    headerYellow: '#FFFFFF',
+
+    // Text & Light Black surfaces
+    dark: '#18181B',                // Light Black primary surface/ink
+    darkElevated: '#27272A',        // Elevated light black
+    ink900: '#18181B',              // Primary text (light black)
+    ink700: '#3F3F46',              // Secondary text
+    ink500: '#71717A',              // Muted text
+    ink400: '#A1A1AA',              // Subtle/disabled text
+    inkDark: '#18181B',             // Dark text
 
     // Semantic
-    success: '#15803D',
-    danger: '#E53935',
-    accentRed: '#E53935',
-    line: '#E5E7EB',                // Border/separator
-    lineLight: '#F3F4F6',           // Light border
+    success: '#16A34A',
+    danger: '#E11D48',
+    accentRed: '#E11D48',
+    line: '#E4E4E7',                // Border/separator
+    lineLight: '#F4F4F5',           // Light border
     white: '#FFFFFF',
-    black: '#121212',
+    black: '#18181B',
   },
   spacing: {
     xs: 8,
@@ -68,7 +78,7 @@ export const theme = {
     },
     heavy: {
       elevation: 12,
-      shadowColor: '#F5C116',
+      shadowColor: '#E11D48',
       shadowOffset: { width: 0, height: 8 },
       shadowOpacity: 0.25,
       shadowRadius: 16,

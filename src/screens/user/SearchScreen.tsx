@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Animated,
   FlatList,
+  Image,
   ScrollView,
   StyleSheet,
   Text,
@@ -18,12 +19,12 @@ import {
   getRecentSearches,
   warmCache,
 } from '../../services/searchCache';
-import { searchRestaurants, searchItems } from '../../services/userApi';
+import { searchItems, searchRestaurants } from '../../services/userApi';
 import { useCart } from '../../context/CartContext';
+import { useRestaurantSocket } from '../../hooks/useRestaurantSocket';
 import { theme } from '../../theme/tokens';
-import { SearchIcon, ClockIcon } from '../../components/SvgIcons';
+import { ClockIcon, SearchIcon, StarIcon } from '../../components/SvgIcons';
 
-// ── Props ──────────────────────────────────────────────────────────────────────
 interface Props {
   onClose: () => void;
   onSelectRestaurant: (restaurantId: string, itemId?: string) => void;
@@ -31,69 +32,22 @@ interface Props {
 
 type FilterTab = 'All' | 'Restaurants' | 'Dishes' | 'Cuisines';
 
-const TAB_META: { key: FilterTab; icon: string; color: string; bg: string; activeBg: string }[] = [
-  { key: 'All', icon: '✨', color: '#7C3AED', bg: '#F5F3FF', activeBg: '#7C3AED' },
-  { key: 'Restaurants', icon: '🏠', color: '#F5A623', bg: '#FFF5E5', activeBg: '#F5A623' },
-  { key: 'Dishes', icon: '🍽️', color: '#D97706', bg: '#FEF3C7', activeBg: '#D97706' },
-  { key: 'Cuisines', icon: '🌏', color: '#0891B2', bg: '#E0F7FA', activeBg: '#0891B2' },
-];
+const TABS: FilterTab[] = ['All', 'Restaurants', 'Dishes', 'Cuisines'];
 
-// ── Tab Button ──────────────────────────────────────────────────────────────────
-function TabButton({
-  meta, active, onPress, count, scrollRef,
-}: {
-  meta: typeof TAB_META[0];
-  active: boolean;
-  onPress: () => void;
-  count: number;
-  scrollRef: React.RefObject<ScrollView | null>;
-}) {
-  const offsetX = useRef(0);
-
-  const handlePress = () => {
-    scrollRef.current?.scrollTo({ x: Math.max(0, offsetX.current - 12), animated: true });
-    onPress();
-  };
-
-  return (
-    <TouchableOpacity
-      onPress={handlePress}
-      activeOpacity={0.75}
-      onLayout={e => { offsetX.current = e.nativeEvent.layout.x; }}
-      style={[
-        tb.btn,
-        { backgroundColor: active ? meta.activeBg : meta.bg },
-        active && tb.btnActive,
-      ]}
-    >
-      {active && <View style={[tb.glow, { backgroundColor: meta.activeBg }]} />}
-      <Text style={tb.icon}>{meta.icon}</Text>
-      <Text style={[tb.label, { color: active ? '#FFF' : meta.color }]}>
-        {meta.key}
-      </Text>
-      {count > 0 && (
-        <View style={[tb.badge, { backgroundColor: active ? 'rgba(255,255,255,0.25)' : meta.color }]}>
-          <Text style={tb.badgeText}>{count > 99 ? '99+' : count}</Text>
-        </View>
-      )}
-    </TouchableOpacity>
-  );
-}
-
-// ── Component ──────────────────────────────────────────────────────────────────
 export default function SearchScreen({ onClose, onSelectRestaurant }: Props) {
   const { cart } = useCart();
+  const { statusMap } = useRestaurantSocket();
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState<FilterTab>('All');
   const [results, setResults] = useState<SearchResult[]>([]);
   const [recent, setRecent] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
+  const [searchingServer, setSearchingServer] = useState(false);
   const [cacheReady, setCacheReady] = useState(false);
 
   const inputRef = useRef<TextInput>(null);
-  const scrollRef = useRef<ScrollView>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const slideAnim = useRef(new Animated.Value(50)).current;
+  const slideAnim = useRef(new Animated.Value(40)).current;
   const opacityAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
@@ -101,15 +55,19 @@ export default function SearchScreen({ onClose, onSelectRestaurant }: Props) {
       Animated.spring(slideAnim, { toValue: 0, useNativeDriver: true, tension: 90, friction: 11 }),
       Animated.timing(opacityAnim, { toValue: 1, duration: 180, useNativeDriver: true }),
     ]).start();
-    setTimeout(() => inputRef.current?.focus(), 160);
-  }, []);
+    const t = setTimeout(() => inputRef.current?.focus(), 160);
+    return () => clearTimeout(t);
+  }, [opacityAnim, slideAnim]);
 
   const deliveryLat = cart.deliveryAddress?.coordinates?.lat ?? cart.deliveryAddress?.lat;
   const deliveryLng = cart.deliveryAddress?.coordinates?.lng ?? cart.deliveryAddress?.lng;
-  const deliveryCoords =
-    deliveryLat != null && deliveryLng != null
-      ? { lat: Number(deliveryLat), lng: Number(deliveryLng) }
-      : undefined;
+  const deliveryCoords = useMemo(
+    () =>
+      deliveryLat != null && deliveryLng != null
+        ? { lat: Number(deliveryLat), lng: Number(deliveryLng) }
+        : undefined,
+    [deliveryLat, deliveryLng],
+  );
 
   useEffect(() => {
     getRecentSearches().then(setRecent);
@@ -118,51 +76,71 @@ export default function SearchScreen({ onClose, onSelectRestaurant }: Props) {
       setCacheReady(true);
     } else {
       setLoading(cache.restaurants.length === 0);
-      warmCache(false, deliveryCoords).then(() => { setCacheReady(true); setLoading(false); });
+      warmCache(false, deliveryCoords).then(() => {
+        setCacheReady(true);
+        setLoading(false);
+      });
     }
-  }, [deliveryLat, deliveryLng]);
+  }, [deliveryCoords]);
+
+  // Dynamic cuisines & popular dishes derived from real warmed cache (no hardcoded items)
+  const { dynamicCuisines, dynamicQuickItems } = useMemo(() => {
+    const cache = getCachedData();
+    const cuisineCounts = new Map<string, number>();
+    for (const r of cache.restaurants) {
+      for (const c of r.cuisine || []) {
+        const clean = String(c).trim();
+        if (clean) cuisineCounts.set(clean, (cuisineCounts.get(clean) || 0) + 1);
+      }
+    }
+    const sortedCuisines = Array.from(cuisineCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 10)
+      .map(([name]) => name);
+
+    const quickItems = cache.items.slice(0, 6);
+    return { dynamicCuisines: sortedCuisines, dynamicQuickItems: quickItems };
+  }, [cacheReady]);
 
   useEffect(() => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
     const trimmed = query.trim();
     if (!trimmed) {
       setResults([]);
+      setSearchingServer(false);
       return;
     }
 
-    // 1. Instant local search from warmed cache
     const cache = getCachedData();
     const localMatches = searchAll(trimmed, cache);
     setResults(localMatches);
+    setSearchingServer(true);
 
-    // 2. Debounced server-side search querying latest pushed backend endpoints
     debounceRef.current = setTimeout(async () => {
       try {
         const [serverRestRes, serverItemsRes] = await Promise.all([
-          searchRestaurants({ q: trimmed, ...(deliveryCoords || {}), limit: 20 }).catch(() => ({ restaurants: [] })),
-          searchItems({ q: trimmed, ...(deliveryCoords || {}), limit: 30 } as any).catch(() => ({ items: [] })),
+          searchRestaurants({ q: trimmed, ...(deliveryCoords || {}), limit: 20 }).catch(() => ({
+            restaurants: [],
+          })),
+          searchItems({ q: trimmed, ...(deliveryCoords || {}), limit: 30 }).catch(() => ({
+            items: [],
+          })),
         ]);
 
         const serverRests = serverRestRes?.restaurants ?? [];
         const serverItems = serverItemsRes?.items ?? [];
-
-        if (serverRests.length === 0 && serverItems.length === 0) {
-          return;
-        }
+        if (serverRests.length === 0 && serverItems.length === 0) return;
 
         const merged: SearchResult[] = [...localMatches];
         const existingRestIds = new Set(
           localMatches
             .filter(r => r.kind === 'restaurant')
-            .map(r => (r as any).restaurant?.restaurantId || (r as any).restaurant?._id)
+            .map(r => (r as any).restaurant?.restaurantId || (r as any).restaurant?._id),
         );
         const existingDishIds = new Set(
-          localMatches
-            .filter(r => r.kind === 'dish')
-            .map(r => (r as any).item?._id)
+          localMatches.filter(r => r.kind === 'dish').map(r => (r as any).item?._id),
         );
 
-        // Append server restaurants
         for (const sr of serverRests) {
           const id = sr.restaurantId || sr._id;
           if (id && !existingRestIds.has(id)) {
@@ -187,7 +165,6 @@ export default function SearchScreen({ onClose, onSelectRestaurant }: Props) {
           }
         }
 
-        // Append server dishes
         for (const si of serverItems) {
           const id = si._id;
           if (id && !existingDishIds.has(id)) {
@@ -201,7 +178,7 @@ export default function SearchScreen({ onClose, onSelectRestaurant }: Props) {
                 category: si.category || 'General',
                 description: si.description,
                 isVeg: Boolean(si.isVeg),
-                price: Number(si.price || 0),
+                price: Number(si.effectivePrice ?? si.price ?? 0),
                 restaurantId: si.restaurant?.restaurantId || si.restaurant?._id || si.restaurantId || '',
                 restaurantName: si.restaurant?.name || 'Restaurant',
               },
@@ -210,20 +187,26 @@ export default function SearchScreen({ onClose, onSelectRestaurant }: Props) {
         }
 
         setResults(merged);
-      } catch (err) {
-        // Keep local matches on network error
+      } catch {
+        // Keep local matches
+      } finally {
+        setSearchingServer(false);
       }
     }, 250);
 
     return () => {
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
-  }, [query, cacheReady]);
+  }, [query, cacheReady, deliveryCoords]);
 
-  const handleSelect = useCallback(async (q: string, restaurantId?: string, itemId?: string) => {
-    await addRecentSearch(q);
-    if (restaurantId) onSelectRestaurant(restaurantId, itemId);
-  }, [onSelectRestaurant]);
+  const handleSelect = useCallback(
+    async (q: string, restaurantId?: string, itemId?: string) => {
+      await addRecentSearch(q);
+      if (restaurantId) onSelectRestaurant(restaurantId, itemId);
+      else setQuery(q);
+    },
+    [onSelectRestaurant],
+  );
 
   const filteredResults = results.filter(r => {
     if (tab === 'All') return true;
@@ -243,85 +226,129 @@ export default function SearchScreen({ onClose, onSelectRestaurant }: Props) {
   const renderResult = ({ item: res }: { item: SearchResult }) => {
     if (res.kind === 'restaurant') {
       const r = res.restaurant;
+      const isOpen =
+        statusMap[r.restaurantId] !== undefined ? statusMap[r.restaurantId] : r.isOpen !== false;
+      const thumb = Array.isArray(r.banner) ? r.banner[0] : r.banner || r.logo;
+
       return (
-        <TouchableOpacity style={st.resultRow} onPress={() => handleSelect(r.name, r.restaurantId)} activeOpacity={0.7}>
-          <View style={[st.resultIcon, { backgroundColor: '#FFF5E5' }]}>
-            <Text style={st.resultIconText}>🏠</Text>
+        <TouchableOpacity
+          style={st.resultCard}
+          onPress={() => handleSelect(r.name, r.restaurantId)}
+          activeOpacity={0.82}
+        >
+          <View style={st.thumbWrap}>
+            {thumb ? (
+              <Image source={{ uri: thumb }} style={st.thumbImg} resizeMode="cover" />
+            ) : (
+              <View style={[st.thumbFallback, { backgroundColor: theme.colors.dark }]}>
+                <Text style={st.thumbLetter}>{(r.name || 'R')[0]}</Text>
+              </View>
+            )}
           </View>
           <View style={st.resultText}>
-            <Text style={st.resultTitle} numberOfLines={1}>{r.name}</Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Text style={st.resultTitle} numberOfLines={1}>
+                {r.name}
+              </Text>
+              {r.rating != null && Number(r.rating) > 0 && (
+                <View style={st.ratingPill}>
+                  <StarIcon size={10} color="#FFF" />
+                  <Text style={st.ratingText}>{Number(r.rating).toFixed(1)}</Text>
+                </View>
+              )}
+            </View>
             <Text style={st.resultSub} numberOfLines={1}>
-              {(r.cuisine ?? []).join(' • ') || 'Restaurant'}
-              {'   '}{r.isOpen === false ? '🔴 Closed' : '🟢 Open'}
+              {(r.cuisine ?? []).slice(0, 3).join(' · ') || 'Restaurant'}
             </Text>
           </View>
-          <View style={[st.kindPill, { backgroundColor: '#FFF5E5' }]}>
-            <Text style={[st.kindPillText, { color: '#F5A623' }]}>Restaurant</Text>
+          <View style={[st.statusBadge, !isOpen && st.statusBadgeClosed]}>
+            <Text style={[st.statusBadgeText, !isOpen && st.statusBadgeTextClosed]}>
+              {isOpen ? 'OPEN' : 'CLOSED'}
+            </Text>
           </View>
         </TouchableOpacity>
       );
     }
+
     if (res.kind === 'dish') {
       const d = res.item;
       return (
-        <TouchableOpacity style={st.resultRow} onPress={() => handleSelect(d.name, d.restaurantId, d._id)} activeOpacity={0.7}>
-          <View style={[st.resultIcon, { backgroundColor: '#FEF3C7' }]}>
-            <Text style={st.resultIconText}>{d.isVeg ? '🥗' : '🍗'}</Text>
+        <TouchableOpacity
+          style={st.resultCard}
+          onPress={() => handleSelect(d.name, d.restaurantId, d._id)}
+          activeOpacity={0.82}
+        >
+          <View style={[st.thumbWrap, { backgroundColor: theme.colors.brandPrimarySoft }]}>
+            <View style={st.vegBox}>
+              <View style={[st.vegDot, { backgroundColor: d.isVeg ? '#16A34A' : theme.colors.brandPrimary }]} />
+            </View>
           </View>
           <View style={st.resultText}>
-            <Text style={st.resultTitle} numberOfLines={1}>{d.name}</Text>
+            <Text style={st.resultTitle} numberOfLines={1}>
+              {d.name}
+            </Text>
             <Text style={st.resultSub} numberOfLines={1}>
-              {d.restaurantName || 'Restaurant'}{'   '}₹{d.price}
+              {d.restaurantName || 'Restaurant'} · {d.category}
             </Text>
           </View>
-          <View style={[st.kindPill, { backgroundColor: '#FEF3C7' }]}>
-            <Text style={[st.kindPillText, { color: '#D97706' }]}>Dish</Text>
+          <View style={st.pricePill}>
+            <Text style={st.pricePillText}>₹{d.price}</Text>
           </View>
         </TouchableOpacity>
       );
     }
+
     if (res.kind === 'cuisine') {
       return (
-        <TouchableOpacity style={st.resultRow} onPress={() => handleSelect(res.cuisine)} activeOpacity={0.7}>
-          <View style={[st.resultIcon, { backgroundColor: '#E0F7FA' }]}>
-            <Text style={st.resultIconText}>🌏</Text>
+        <TouchableOpacity
+          style={st.resultCard}
+          onPress={() => handleSelect(res.cuisine)}
+          activeOpacity={0.82}
+        >
+          <View style={[st.thumbWrap, { backgroundColor: theme.colors.dark }]}>
+            <Text style={st.thumbLetter}>{res.cuisine[0]?.toUpperCase() || 'C'}</Text>
           </View>
           <View style={st.resultText}>
             <Text style={st.resultTitle}>{res.cuisine}</Text>
-            <Text style={st.resultSub}>{res.count} restaurant{res.count !== 1 ? 's' : ''}</Text>
+            <Text style={st.resultSub}>
+              {res.count} restaurant{res.count !== 1 ? 's' : ''}
+            </Text>
           </View>
-          <View style={[st.kindPill, { backgroundColor: '#E0F7FA' }]}>
-            <Text style={[st.kindPillText, { color: '#0891B2' }]}>Cuisine</Text>
+          <View style={st.cuisinePill}>
+            <Text style={st.cuisinePillText}>Cuisine</Text>
           </View>
         </TouchableOpacity>
       );
     }
+
     return null;
   };
 
   return (
     <Animated.View style={[st.container, { opacity: opacityAnim, transform: [{ translateY: slideAnim }] }]}>
-      {/* ── Header ─────────────────────────────────────────────────────────── */}
+      {/* Header */}
       <View style={st.header}>
         <View style={st.inputRow}>
-          <View style={st.searchIcon}>
-            <SearchIcon size={18} color={theme.colors.ink500} />
-          </View>
+          <SearchIcon size={18} color={theme.colors.brandPrimary} />
           <TextInput
             ref={inputRef}
             style={st.input}
-            placeholder="Search food, restaurant..."
+            placeholder="Search dishes, restaurants, cuisines..."
             placeholderTextColor={theme.colors.ink500}
             value={query}
             onChangeText={setQuery}
             returnKeyType="search"
             autoCorrect={false}
-            selectionColor={theme.colors.accentOrange}
-            onSubmitEditing={() => { if (query.trim()) addRecentSearch(query.trim()); }}
+            selectionColor={theme.colors.brandPrimary}
+            onSubmitEditing={() => {
+              if (query.trim()) addRecentSearch(query.trim());
+            }}
           />
           {query.length > 0 && (
             <TouchableOpacity onPress={() => setQuery('')} style={st.clearBtn}>
-              <View style={st.clearCircle}><Text style={st.clearX}>✕</Text></View>
+              <View style={st.clearCircle}>
+                <Text style={st.clearX}>✕</Text>
+              </View>
             </TouchableOpacity>
           )}
         </View>
@@ -330,88 +357,145 @@ export default function SearchScreen({ onClose, onSelectRestaurant }: Props) {
         </TouchableOpacity>
       </View>
 
-      {/* ── Filter Tabs ────────────────────────────────────────────────────── */}
+      {/* Filter Tabs */}
       {query.length > 0 && (
         <View style={st.tabsContainer}>
-          <ScrollView
-            ref={scrollRef}
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={st.tabsRow}
-            decelerationRate={0.985}
-            scrollEventThrottle={1}
-            overScrollMode="never"
-            bounces={false}
-            directionalLockEnabled
-          >
-            {TAB_META.map(meta => (
-              <TabButton
-                key={meta.key}
-                meta={meta}
-                active={tab === meta.key}
-                onPress={() => setTab(meta.key)}
-                count={counts[meta.key]}
-                scrollRef={scrollRef}
-              />
-            ))}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={st.tabsRow}>
+            {TABS.map(t => {
+              const active = tab === t;
+              const count = counts[t];
+              return (
+                <TouchableOpacity
+                  key={t}
+                  style={[st.tabBtn, active && st.tabBtnActive]}
+                  onPress={() => setTab(t)}
+                  activeOpacity={0.8}
+                >
+                  <Text style={[st.tabLabel, active && st.tabLabelActive]}>{t}</Text>
+                  {count > 0 && (
+                    <View style={[st.tabBadge, active && st.tabBadgeActive]}>
+                      <Text style={[st.tabBadgeText, active && { color: '#FFF' }]}>
+                        {count > 99 ? '99+' : count}
+                      </Text>
+                    </View>
+                  )}
+                </TouchableOpacity>
+              );
+            })}
+            {searchingServer && (
+              <ActivityIndicator size="small" color={theme.colors.brandPrimary} style={{ marginLeft: 6 }} />
+            )}
           </ScrollView>
-          <View style={st.fadeRight} pointerEvents="none" />
         </View>
       )}
 
-      {/* ── Loading ─────────────────────────────────────────────────────────── */}
+      {/* Loading */}
       {loading && (
         <View style={st.centered}>
-          <ActivityIndicator color={theme.colors.accentOrange} size="large" />
+          <ActivityIndicator color={theme.colors.brandPrimary} size="large" />
           <Text style={st.loadingText}>Loading search index…</Text>
         </View>
       )}
 
-      {/* ── No query → recent searches ──────────────────────────────────────── */}
+      {/* Empty Query: Recent + Dynamic Cuisines + Popular Picks */}
       {!loading && !query && (
-        <View style={st.recentSection}>
-          {recent.length > 0 ? (
-            <>
+        <ScrollView contentContainerStyle={st.recentSection} keyboardShouldPersistTaps="handled">
+          {recent.length > 0 && (
+            <View style={{ marginBottom: 24 }}>
               <View style={st.recentHeader}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <ClockIcon size={18} color={theme.colors.ink900} />
+                  <ClockIcon size={17} color={theme.colors.ink900} />
                   <Text style={st.recentTitle}>Recent Searches</Text>
                 </View>
-                <TouchableOpacity onPress={async () => { await clearRecentSearches(); setRecent([]); }}>
+                <TouchableOpacity
+                  onPress={async () => {
+                    await clearRecentSearches();
+                    setRecent([]);
+                  }}
+                >
                   <Text style={st.clearAllText}>Clear all</Text>
                 </TouchableOpacity>
               </View>
               <View style={st.chipsWrap}>
                 {recent.map(r => (
-                  <TouchableOpacity key={r} style={st.chip} onPress={() => setQuery(r)} activeOpacity={0.7}>
+                  <TouchableOpacity key={r} style={st.chip} onPress={() => setQuery(r)} activeOpacity={0.75}>
                     <Text style={st.chipText}>{r}</Text>
                   </TouchableOpacity>
                 ))}
               </View>
-            </>
-          ) : (
+            </View>
+          )}
+
+          {dynamicCuisines.length > 0 && (
+            <View style={{ marginBottom: 24 }}>
+              <Text style={[st.recentTitle, { marginBottom: 12 }]}>Explore Cuisines</Text>
+              <View style={st.chipsWrap}>
+                {dynamicCuisines.map(c => (
+                  <TouchableOpacity key={c} style={st.cuisineChip} onPress={() => setQuery(c)} activeOpacity={0.75}>
+                    <Text style={st.cuisineChipText}>{c}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+          )}
+
+          {dynamicQuickItems.length > 0 && (
+            <View>
+              <Text style={[st.recentTitle, { marginBottom: 12 }]}>Popular Picks</Text>
+              {dynamicQuickItems.map(it => (
+                <TouchableOpacity
+                  key={it._id}
+                  style={st.resultCard}
+                  onPress={() => handleSelect(it.name, it.restaurantId, it._id)}
+                  activeOpacity={0.82}
+                >
+                  <View style={[st.thumbWrap, { backgroundColor: theme.colors.brandPrimarySoft }]}>
+                    <View style={st.vegBox}>
+                      <View
+                        style={[
+                          st.vegDot,
+                          { backgroundColor: it.isVeg ? '#16A34A' : theme.colors.brandPrimary },
+                        ]}
+                      />
+                    </View>
+                  </View>
+                  <View style={st.resultText}>
+                    <Text style={st.resultTitle} numberOfLines={1}>
+                      {it.name}
+                    </Text>
+                    <Text style={st.resultSub} numberOfLines={1}>
+                      {it.restaurantName}
+                    </Text>
+                  </View>
+                  <View style={st.pricePill}>
+                    <Text style={st.pricePillText}>₹{it.price}</Text>
+                  </View>
+                </TouchableOpacity>
+              ))}
+            </View>
+          )}
+
+          {recent.length === 0 && dynamicCuisines.length === 0 && dynamicQuickItems.length === 0 && (
             <View style={st.centered}>
-              <Text style={st.emptyEmoji}>🔍</Text>
               <Text style={st.emptyTitle}>Search TownPulse</Text>
               <Text style={st.emptySubtitle}>Find restaurants, dishes, and cuisines near you</Text>
             </View>
           )}
-        </View>
+        </ScrollView>
       )}
 
-      {/* ── Results ─────────────────────────────────────────────────────────── */}
+      {/* Results */}
       {!loading && query.length > 0 && (
         <FlatList
           data={filteredResults}
           keyExtractor={(item, i) => `${item.kind}-${i}`}
           renderItem={renderResult}
           keyboardShouldPersistTaps="handled"
-          contentContainerStyle={filteredResults.length === 0 ? st.emptyList : undefined}
+          contentContainerStyle={filteredResults.length === 0 ? st.emptyList : st.resultsList}
           ListEmptyComponent={
             <View style={st.centered}>
-              <Text style={st.emptyEmoji}>😕</Text>
               <Text style={st.emptyTitle}>No results for "{query}"</Text>
-              <Text style={st.emptySubtitle}>Try checking for typos or use a different word</Text>
+              <Text style={st.emptySubtitle}>Try searching a different dish, restaurant, or cuisine</Text>
             </View>
           }
         />
@@ -420,118 +504,199 @@ export default function SearchScreen({ onClose, onSelectRestaurant }: Props) {
   );
 }
 
-// ── Tab button styles ──────────────────────────────────────────────────────────
-const tb = StyleSheet.create({
-  btn: {
-    flexDirection: 'row', alignItems: 'center', gap: 5,
-    paddingHorizontal: 14, paddingVertical: 9,
-    borderRadius: 24,
-    shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 6, shadowOffset: { width: 0, height: 3 },
-    elevation: 3,
-    overflow: 'hidden',
-  },
-  btnActive: {
-    shadowOpacity: 0.22, shadowRadius: 10, elevation: 6,
-  },
-  glow: {
-    position: 'absolute', top: -20, left: -20, right: -20, bottom: -20, opacity: 0.15,
-  },
-  icon: { fontSize: 14 },
-  label: { fontSize: 13, fontWeight: '700', letterSpacing: 0.2 },
-  badge: {
-    minWidth: 18, height: 18, borderRadius: 9,
-    justifyContent: 'center', alignItems: 'center', paddingHorizontal: 4,
-  },
-  badgeText: { fontSize: 10, fontWeight: '800' },
-});
-
-// ── Screen styles ──────────────────────────────────────────────────────────────
 const st = StyleSheet.create({
   container: {
-    position: 'absolute', top: 0, left: 0, right: 0, bottom: 0,
-    backgroundColor: theme.colors.brandCanvas, zIndex: 999,
+    ...StyleSheet.absoluteFill,
+    backgroundColor: theme.colors.brandCanvasDark,
+    zIndex: 100,
   },
-
-  // Header
   header: {
-    flexDirection: 'row', alignItems: 'center',
-    paddingTop: 50, paddingHorizontal: 16, paddingBottom: 16,
-    backgroundColor: theme.colors.brandCanvas, gap: 10,
-    borderBottomWidth: 1, borderBottomColor: theme.colors.line,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingTop: 50,
+    paddingBottom: 14,
+    paddingHorizontal: 16,
+    backgroundColor: theme.colors.white,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.lineLight,
+    gap: 10,
   },
   inputRow: {
-    flex: 1, flexDirection: 'row', alignItems: 'center',
-    backgroundColor: '#F9FAFB',
-    borderRadius: 16, paddingHorizontal: 16, height: 48,
-    borderWidth: 1, borderColor: '#F3F4F6',
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: theme.colors.brandCanvasDark,
+    borderRadius: 14,
+    paddingHorizontal: 12,
+    height: 46,
+    borderWidth: 1,
+    borderColor: theme.colors.line,
+    gap: 8,
   },
-  searchIcon: { marginRight: 8, justifyContent: 'center' },
-  input: { flex: 1, fontSize: 15, color: theme.colors.ink900, paddingVertical: 0, fontWeight: '500' },
+  input: {
+    flex: 1,
+    fontSize: 14,
+    color: theme.colors.ink900,
+    fontWeight: '600',
+    paddingVertical: 0,
+  },
   clearBtn: { padding: 4 },
   clearCircle: {
-    width: 20, height: 20, borderRadius: 10,
-    backgroundColor: theme.colors.ink500,
-    justifyContent: 'center', alignItems: 'center',
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: theme.colors.line,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
-  clearX: { fontSize: 10, color: theme.colors.white, fontWeight: '700' },
-  cancelBtn: { paddingHorizontal: 4 },
-  cancelText: { color: theme.colors.accentOrange, fontSize: 15, fontWeight: '600' },
+  clearX: { fontSize: 11, color: theme.colors.ink700, fontWeight: '800' },
+  cancelBtn: { paddingVertical: 6, paddingHorizontal: 4 },
+  cancelText: { color: theme.colors.brandPrimary, fontSize: 14, fontWeight: '800' },
 
-  // Tabs
   tabsContainer: {
-    backgroundColor: theme.colors.brandCanvas,
+    backgroundColor: theme.colors.white,
     borderBottomWidth: 1,
-    borderBottomColor: theme.colors.line,
+    borderBottomColor: theme.colors.lineLight,
   },
-  tabsRow: { paddingHorizontal: 16, paddingVertical: 12, gap: 8, paddingRight: 36 },
-  fadeRight: {
-    position: 'absolute',
-    right: 0, top: 0, bottom: 0,
-    width: 32,
-    backgroundColor: 'rgba(255,255,255,0.85)',
+  tabsRow: {
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    gap: 8,
+    alignItems: 'center',
   },
+  tabBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: theme.colors.lineLight,
+    gap: 6,
+  },
+  tabBtnActive: {
+    backgroundColor: theme.colors.dark,
+  },
+  tabLabel: { fontSize: 12.5, fontWeight: '700', color: theme.colors.ink500 },
+  tabLabelActive: { color: '#FFFFFF' },
+  tabBadge: {
+    backgroundColor: '#E4E4E7',
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 999,
+  },
+  tabBadgeActive: {
+    backgroundColor: theme.colors.brandPrimary,
+  },
+  tabBadgeText: { fontSize: 10, fontWeight: '800', color: theme.colors.ink900 },
 
-  // Results
-  resultRow: {
-    flexDirection: 'row', alignItems: 'center',
-    paddingHorizontal: 24, paddingVertical: 16,
-    backgroundColor: theme.colors.brandCanvas,
-    borderBottomWidth: 1, borderBottomColor: theme.colors.line,
+  resultsList: { padding: 16, gap: 10, paddingBottom: 40 },
+  resultCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: theme.colors.white,
+    padding: 12,
+    borderRadius: 16,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: theme.colors.lineLight,
+    gap: 12,
+    ...theme.shadow.card,
   },
-  resultIcon: {
-    width: 46, height: 46, borderRadius: 12,
-    justifyContent: 'center', alignItems: 'center', marginRight: 16,
+  thumbWrap: {
+    width: 46,
+    height: 46,
+    borderRadius: 12,
+    overflow: 'hidden',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
-  resultIconText: { fontSize: 22 },
+  thumbImg: { width: '100%', height: '100%' },
+  thumbFallback: { width: '100%', height: '100%', justifyContent: 'center', alignItems: 'center' },
+  thumbLetter: { color: '#FFFFFF', fontSize: 18, fontWeight: '900' },
+  vegBox: {
+    width: 20,
+    height: 20,
+    borderRadius: 5,
+    backgroundColor: '#FFFFFF',
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: theme.colors.line,
+  },
+  vegDot: { width: 9, height: 9, borderRadius: 4.5 },
   resultText: { flex: 1 },
-  resultTitle: { fontSize: 16, fontWeight: '800', color: theme.colors.ink900, marginBottom: 4 },
-  resultSub: { fontSize: 13, color: theme.colors.ink500 },
-  kindPill: {
-    paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8,
+  resultTitle: { fontSize: 14.5, fontWeight: '800', color: theme.colors.ink900, flexShrink: 1 },
+  resultSub: { fontSize: 12, color: theme.colors.ink500, marginTop: 2, fontWeight: '500' },
+  ratingPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    backgroundColor: theme.colors.dark,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
   },
-  kindPillText: { fontSize: 10, fontWeight: '700' },
+  ratingText: { color: '#FFF', fontSize: 10, fontWeight: '800' },
+  statusBadge: {
+    backgroundColor: '#ECFDF5',
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  statusBadgeClosed: {
+    backgroundColor: theme.colors.brandPrimarySoft,
+  },
+  statusBadgeText: { color: '#16A34A', fontSize: 10, fontWeight: '900' },
+  statusBadgeTextClosed: { color: theme.colors.brandPrimary },
+  pricePill: {
+    backgroundColor: theme.colors.dark,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+  },
+  pricePillText: { color: '#FFF', fontSize: 12, fontWeight: '800' },
+  cuisinePill: {
+    backgroundColor: theme.colors.brandPrimarySoft,
+    borderWidth: 1,
+    borderColor: theme.colors.brandRedBorder,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  cuisinePillText: { color: theme.colors.brandPrimary, fontSize: 11, fontWeight: '800' },
 
-  // Recent searches
-  recentSection: { flex: 1, padding: 24 },
+  recentSection: { padding: 20, paddingBottom: 40 },
   recentHeader: {
-    flexDirection: 'row', justifyContent: 'space-between',
-    alignItems: 'center', marginBottom: 16,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
   },
-  recentTitle: { fontSize: 16, fontWeight: '800', color: theme.colors.ink900 },
-  clearAllText: { fontSize: 13, color: theme.colors.accentOrange, fontWeight: '600' },
-  chipsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  recentTitle: { fontSize: 16, fontWeight: '900', color: theme.colors.ink900 },
+  clearAllText: { fontSize: 12.5, color: theme.colors.brandPrimary, fontWeight: '800' },
+  chipsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: {
-    backgroundColor: '#F9FAFB', borderRadius: 20,
-    paddingHorizontal: 16, paddingVertical: 10,
-    borderWidth: 1, borderColor: '#E5E7EB',
+    backgroundColor: theme.colors.white,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: theme.colors.line,
   },
-  chipText: { fontSize: 14, color: theme.colors.ink700, fontWeight: '500' },
+  chipText: { fontSize: 13, color: theme.colors.ink700, fontWeight: '600' },
+  cuisineChip: {
+    backgroundColor: theme.colors.brandPrimarySoft,
+    borderWidth: 1,
+    borderColor: theme.colors.brandRedBorder,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+  },
+  cuisineChipText: { fontSize: 13, color: theme.colors.brandPrimary, fontWeight: '700' },
 
-  // Empty / loading
-  centered: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingVertical: 80 },
-  loadingText: { marginTop: 16, color: theme.colors.ink500, fontSize: 14, fontWeight: '500' },
-  emptyList: { flex: 1 },
-  emptyEmoji: { fontSize: 52, marginBottom: 16 },
-  emptyTitle: { fontSize: 20, fontWeight: '900', color: theme.colors.ink900, marginBottom: 8, textAlign: 'center' },
-  emptySubtitle: { fontSize: 15, color: theme.colors.ink500, textAlign: 'center', paddingHorizontal: 32, lineHeight: 22 },
+  centered: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 40, gap: 10 },
+  loadingText: { color: theme.colors.ink500, fontSize: 13.5, fontWeight: '600' },
+  emptyList: { flexGrow: 1 },
+  emptyTitle: { fontSize: 17, fontWeight: '800', color: theme.colors.ink900, textAlign: 'center' },
+  emptySubtitle: { fontSize: 13, color: theme.colors.ink500, textAlign: 'center', paddingHorizontal: 20 },
 });

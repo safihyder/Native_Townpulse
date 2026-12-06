@@ -32,7 +32,7 @@ export function RestaurantHistoryReviewsModal({ visible, onClose, apiFetch, rest
 
   useEffect(() => {
     if (visible && restaurantId) {
-      if (activeTab === 'history' && orders.length === 0) {
+      if (activeTab === 'history') {
         fetchOrders(1);
       } else if (activeTab === 'reviews' && reviews.length === 0) {
         fetchReviews(1);
@@ -44,7 +44,7 @@ export function RestaurantHistoryReviewsModal({ visible, onClose, apiFetch, rest
     if (loading) return;
     setLoading(true);
     try {
-      const json = await apiFetch(`/api/orders/restaurant/history?page=${page}&limit=50`);
+      const json = await apiFetch(`/api/orders/restaurant/history?page=${page}&limit=50&status=ALL`);
       if (page === 1) {
         setOrders(json.orders || []);
       } else {
@@ -105,9 +105,21 @@ export function RestaurantHistoryReviewsModal({ visible, onClose, apiFetch, rest
         </View>
         <Text style={styles.date}>{formatDate(item.createdAt)}</Text>
         <Text style={styles.customerName}>
-          Customer: {item.customer?.userId?.name || 'Guest'}
+          Customer: {item.customer?.userId?.name || item.customer?.name || 'Guest'}
         </Text>
-        <Text style={styles.amount}>Total: {item.pricing?.currency} {item.pricing?.grandTotal?.toFixed(2)}</Text>
+        {Array.isArray(item.items) && item.items.length > 0 && (
+          <View style={{ marginBottom: 6 }}>
+            {item.items.map((it: any, idx: number) => (
+              <Text key={idx} style={{ fontSize: 12, color: '#374151', lineHeight: 17 }}>
+                {it.quantity}× {it.name}{it.variantName ? ` (${it.variantName})` : ''}
+                {Array.isArray(it.addons) && it.addons.length > 0
+                  ? ` + ${it.addons.map((a: any) => a.name).join(', ')}`
+                  : ''}
+              </Text>
+            ))}
+          </View>
+        )}
+        <Text style={styles.amount}>Total: {item.pricing?.currency || '₹'} {item.pricing?.grandTotal?.toFixed(2)}</Text>
       </View>
     );
   };

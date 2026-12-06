@@ -1,33 +1,57 @@
-import React, { useEffect, useState } from 'react';
-import { View, StyleSheet, Modal, TouchableOpacity, Text, FlatList, TextInput, ActivityIndicator, Linking, Platform } from 'react-native';
-import { getAddresses, addAddress, deleteAddress } from '../../services/userApi';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ActivityIndicator,
+  FlatList,
+  Linking,
+  Modal,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { addAddress, deleteAddress, getAddresses } from '../../services/userApi';
 import { fetchLiveLocation, reverseGeocode } from '../../services/locationService';
 import { MapAddressPickerModal } from './MapAddressPickerModal';
-import { LocationPinIcon, ClockIcon, SearchIcon } from '../../components/SvgIcons'; // Re-use some icons or add generic ones
+import { LocationPinIcon, SearchIcon } from '../../components/SvgIcons';
 import { useToast } from '../../context/ToastContext';
+import { theme } from '../../theme/tokens';
 
 type Props = {
   visible: boolean;
   idToken: string;
   onClose: () => void;
-  onSelect: (addressInfo: { name: string, fullAddress: string, lat?: number, lng?: number }) => void;
+  onSelect: (addressInfo: { name: string; fullAddress: string; lat?: number; lng?: number }) => void;
 };
+
+const LABEL_PRESETS = ['Home', 'Work', 'Other'] as const;
 
 export function LocationSelectorModal({ visible, idToken, onClose, onSelect }: Props) {
   const { showToast } = useToast();
   const [addresses, setAddresses] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [showMapPicker, setShowMapPicker] = useState(false);
   const [showAddForm, setShowAddForm] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
 
   // Add form state
-  const [newName, setNewName] = useState('Home');
+  const [labelPreset, setLabelPreset] = useState<'Home' | 'Work' | 'Other'>('Home');
+  const [customLabel, setCustomLabel] = useState('');
   const [newFullAddress, setNewFullAddress] = useState('');
-  const [newCoords, setNewCoords] = useState<{lat: number, lng: number} | null>(null);
+  const [newCoords, setNewCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [coordsSource, setCoordsSource] = useState<'map' | 'live' | null>(null);
+  const [fetchingLive, setFetchingLive] = useState(false);
+  const [fetchingLiveLoc, setFetchingLiveLoc] = useState(false);
 
   useEffect(() => {
-    if (visible) loadAddresses();
+    if (visible) {
+      setSearchQuery('');
+      loadAddresses();
+    }
   }, [visible]);
 
   const loadAddresses = async () => {
@@ -43,29 +67,42 @@ export function LocationSelectorModal({ visible, idToken, onClose, onSelect }: P
   };
 
   const showLocationError = async (err: any) => {
-    // Only redirect to GPS settings if GPS is TRULY off (not just a timeout/network issue)
     if (Platform.OS === 'android') {
       const { checkLocationServicesEnabled } = require('../../services/locationService');
       const gpsOn = await checkLocationServicesEnabled();
       if (!gpsOn) {
-        showToast({ type: 'warning', title: 'Location Disabled', body: 'Please turn on your device GPS (Location) to fetch your live location.' });
+        showToast({
+          type: 'warning',
+          title: 'Location Disabled',
+          body: 'Please turn on your device GPS (Location) to fetch your live location.',
+        });
         Linking.sendIntent('android.settings.LOCATION_SOURCE_SETTINGS').catch(() => {});
       } else {
-        // GPS is on but location fetch failed (timeout, weak signal, etc.)
-        showToast({ type: 'error', title: 'Location Failed', body: 'Could not get your location. Please try again — make sure you are in an open area.' });
+        showToast({
+          type: 'error',
+          title: 'Location Failed',
+          body: 'Could not get your location. Please try again in an open area.',
+        });
       }
     } else {
-      showToast({ type: 'error', title: 'Location Error', body: err.message || 'Failed to get live location. Please enable location services.' });
+      showToast({
+        type: 'error',
+        title: 'Location Error',
+        body: err.message || 'Failed to get live location. Please enable location services.',
+      });
     }
   };
-
-  const [fetchingLive, setFetchingLive] = useState(false);
 
   const handleLiveLocation = async () => {
     setFetchingLive(true);
     try {
       const loc = await fetchLiveLocation();
-      onSelect({ name: 'Current Location', fullAddress: loc.address, lat: loc.coords.latitude, lng: loc.coords.longitude });
+      onSelect({
+        name: 'Current Location',
+        fullAddress: loc.address,
+        lat: loc.coords.latitude,
+        lng: loc.coords.longitude,
+      });
     } catch (err: any) {
       showLocationError(err);
     } finally {
@@ -75,37 +112,50 @@ export function LocationSelectorModal({ visible, idToken, onClose, onSelect }: P
 
   const handleDelete = async (id: string) => {
     try {
+      setDeletingId(id);
       const res = await deleteAddress(idToken, id);
       setAddresses(res.addresses || []);
-    } catch (e) {
+      showToast({ type: 'success', title: 'Removed', body: 'Saved address deleted.' });
+    } catch {
       showToast({ type: 'error', title: 'Error', body: 'Failed to delete address' });
+    } finally {
+      setDeletingId(null);
     }
   };
 
+  const resolvedLabel =
+    labelPreset === 'Other' ? customLabel.trim() || 'Other' : labelPreset;
+
   const handleSaveNewAddress = async () => {
-    if (!newFullAddress || !newCoords) {
-      showToast({ type: 'error', title: 'Error', body: 'Please provide an address and pick a location on the map' });
+    if (!newFullAddress.trim() || !newCoords) {
+      showToast({
+        type: 'error',
+        title: 'Incomplete Location',
+        body: 'Please enter the address details and mark your pin on the map.',
+      });
       return;
     }
     try {
-      setLoading(true);
+      setSaving(true);
       const res = await addAddress(idToken, {
-        name: newName,
-        fullAddress: newFullAddress,
-        coordinates: newCoords
+        name: resolvedLabel,
+        fullAddress: newFullAddress.trim(),
+        coordinates: newCoords,
       });
       setAddresses(res.addresses || []);
       setShowAddForm(false);
+      setLabelPreset('Home');
+      setCustomLabel('');
       setNewFullAddress('');
       setNewCoords(null);
-    } catch (e) {
+      setCoordsSource(null);
+      showToast({ type: 'success', title: 'Saved', body: `${resolvedLabel} address added.` });
+    } catch {
       showToast({ type: 'error', title: 'Error', body: 'Failed to save address' });
     } finally {
-      setLoading(false);
+      setSaving(false);
     }
   };
-
-  const [fetchingLiveLoc, setFetchingLiveLoc] = useState(false);
 
   const handleFillLiveLocation = async () => {
     setFetchingLiveLoc(true);
@@ -121,100 +171,231 @@ export function LocationSelectorModal({ visible, idToken, onClose, onSelect }: P
     }
   };
 
+  const filteredAddresses = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return addresses;
+    return addresses.filter(
+      a =>
+        (a.name || '').toLowerCase().includes(q) ||
+        (a.fullAddress || '').toLowerCase().includes(q),
+    );
+  }, [addresses, searchQuery]);
+
   const renderAddForm = () => (
-    <View style={s.addForm}>
-      <Text style={s.sectionTitle}>Add New Location</Text>
-      
-      <Text style={s.label}>Label (e.g. Home, Work)</Text>
-      <TextInput style={s.input} value={newName} onChangeText={setNewName} placeholder="Home" />
+    <ScrollView contentContainerStyle={s.addForm} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+      <Text style={s.formHeading}>Add New Location</Text>
+
+      <Text style={s.label}>Save As</Text>
+      <View style={s.presetRow}>
+        {LABEL_PRESETS.map(preset => {
+          const active = labelPreset === preset;
+          return (
+            <TouchableOpacity
+              key={preset}
+              style={[s.presetChip, active && s.presetChipActive]}
+              onPress={() => setLabelPreset(preset)}
+              activeOpacity={0.8}
+            >
+              <Text style={[s.presetChipText, active && s.presetChipTextActive]}>{preset}</Text>
+            </TouchableOpacity>
+          );
+        })}
+      </View>
+
+      {labelPreset === 'Other' && (
+        <TextInput
+          style={[s.input, { marginBottom: 12 }]}
+          value={customLabel}
+          onChangeText={setCustomLabel}
+          placeholder="Custom label (e.g. Friend's Place)"
+          placeholderTextColor={theme.colors.ink400}
+        />
+      )}
 
       <View style={s.labelRow}>
         <Text style={s.label}>Address Details</Text>
         <TouchableOpacity onPress={handleFillLiveLocation} disabled={fetchingLiveLoc} style={s.liveFillBtn}>
-          <Text style={s.liveFillTxt}>{fetchingLiveLoc ? 'Fetching...' : '📍 Auto-fill live location'}</Text>
+          <Text style={s.liveFillTxt}>{fetchingLiveLoc ? 'Fetching GPS...' : 'Auto-fill Live GPS'}</Text>
         </TouchableOpacity>
       </View>
 
-      <TextInput 
-        style={[s.input, { height: 60 }]} 
-        value={newFullAddress} 
-        onChangeText={setNewFullAddress} 
-        placeholder="Flat No, Street Name, Area..." 
+      <TextInput
+        style={[s.input, { minHeight: 74, textAlignVertical: 'top' }]}
+        value={newFullAddress}
+        onChangeText={setNewFullAddress}
+        placeholder="Flat / House No, Street Name, Landmark, Area..."
+        placeholderTextColor={theme.colors.ink400}
         multiline
       />
 
-      <TouchableOpacity style={s.mapBtn} onPress={() => setShowMapPicker(true)}>
-        <LocationPinIcon size={18} color="#F5A623" />
-        <Text style={s.mapBtnTxt}>
-          {!newCoords 
-            ? 'Tap to mark on map' 
-            : coordsSource === 'live' 
-              ? 'Exact Live Location Saved ✓' 
-              : 'Location Marked on Map ✓'}
-        </Text>
+      <TouchableOpacity
+        style={[s.mapBtn, newCoords && s.mapBtnPicked]}
+        onPress={() => setShowMapPicker(true)}
+        activeOpacity={0.85}
+      >
+        <LocationPinIcon size={18} color={newCoords ? '#16A34A' : theme.colors.brandPrimary} />
+        <View style={{ flex: 1, marginLeft: 10 }}>
+          <Text style={[s.mapBtnTitle, newCoords && { color: '#15803D' }]}>
+            {!newCoords
+              ? 'Mark Location on Map'
+              : coordsSource === 'live'
+              ? 'Live GPS Coordinates Locked'
+              : 'Map Pin Locked'}
+          </Text>
+          <Text style={s.mapBtnSub}>
+            {newCoords
+              ? `${newCoords.lat.toFixed(4)}, ${newCoords.lng.toFixed(4)} · Tap to adjust`
+              : 'Required for accurate doorstep delivery'}
+          </Text>
+        </View>
+        <Text style={[s.mapBtnArrow, newCoords && { color: '#16A34A' }]}>›</Text>
       </TouchableOpacity>
 
       <View style={s.row}>
-        <TouchableOpacity style={[s.btn, s.btnCancel]} onPress={() => setShowAddForm(false)}>
-          <Text style={s.btnCancelTxt}>Cancel</Text>
+        <TouchableOpacity style={[s.btn, s.btnCancel]} onPress={() => setShowAddForm(false)} disabled={saving}>
+          <Text style={s.btnCancelTxt}>Back</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={[s.btn, s.btnSave]} onPress={handleSaveNewAddress}>
-          <Text style={s.btnSaveTxt}>Save Address</Text>
+        <TouchableOpacity style={[s.btn, s.btnSave]} onPress={handleSaveNewAddress} disabled={saving}>
+          {saving ? (
+            <ActivityIndicator size="small" color="#FFF" />
+          ) : (
+            <Text style={s.btnSaveTxt}>Save Address</Text>
+          )}
         </TouchableOpacity>
       </View>
-    </View>
+    </ScrollView>
   );
 
   return (
-    <Modal visible={visible} animationType="fade" transparent={true} onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <View style={s.overlay}>
         <View style={s.container}>
+          <View style={s.handleBar} />
+
           <View style={s.header}>
-            <Text style={s.title}>Select a location</Text>
-            <TouchableOpacity onPress={onClose}><Text style={s.closeTxt}>Close</Text></TouchableOpacity>
+            <View>
+              <Text style={s.title}>Choose Delivery Location</Text>
+              <Text style={s.subtitle}>Select a saved address or use live GPS</Text>
+            </View>
+            <TouchableOpacity onPress={onClose} style={s.closeBtn} activeOpacity={0.75}>
+              <Text style={s.closeTxt}>✕</Text>
+            </TouchableOpacity>
           </View>
 
           {showAddForm ? (
             renderAddForm()
           ) : (
             <View style={s.listContainer}>
-              <TouchableOpacity style={s.liveLocBtn} onPress={handleLiveLocation} disabled={fetchingLive}>
-                {fetchingLive ? <ActivityIndicator size="small" color="#EF4444" /> : <LocationPinIcon size={22} color="#EF4444" />}
-                <Text style={s.liveLocTxt}>{fetchingLive ? 'Fetching location...' : 'Use current live location'}</Text>
+              {/* Dark Live GPS Pickup Card */}
+              <TouchableOpacity
+                style={s.liveLocCard}
+                onPress={handleLiveLocation}
+                disabled={fetchingLive}
+                activeOpacity={0.88}
+              >
+                <View style={s.livePinBadge}>
+                  {fetchingLive ? (
+                    <ActivityIndicator size="small" color="#FFF" />
+                  ) : (
+                    <LocationPinIcon size={20} color="#FFF" />
+                  )}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.liveLocTitle}>
+                    {fetchingLive ? 'Detecting your location...' : 'Use Current Location'}
+                  </Text>
+                  <Text style={s.liveLocSub}>Enable GPS for accurate doorstep delivery</Text>
+                </View>
+                <Text style={s.liveChevron}>›</Text>
               </TouchableOpacity>
 
-              <Text style={s.sectionTitle}>Saved Addresses</Text>
-              {loading ? (
-                <ActivityIndicator size="small" color="#F5A623" style={{ marginVertical: 20 }} />
-              ) : addresses.length === 0 ? (
-                <Text style={s.emptyTxt}>No saved addresses found.</Text>
-              ) : (
-                <FlatList
-                  data={addresses}
-                  keyExtractor={item => item._id}
-                  renderItem={({ item }) => (
-                    <View style={s.addressRow}>
-                      <TouchableOpacity 
-                        style={s.addressContent} 
-                        onPress={() => onSelect({ name: item.name, fullAddress: item.fullAddress, lat: item.coordinates?.lat, lng: item.coordinates?.lng })}
-                      >
-                        <View style={s.iconCircle}><LocationPinIcon size={16} color="#6B7280" /></View>
-                        <View style={s.addressTextCol}>
-                          <Text style={s.addressName}>{item.name}</Text>
-                          <Text style={s.addressDetail} numberOfLines={2}>{item.fullAddress}</Text>
-                        </View>
-                      </TouchableOpacity>
-                      <TouchableOpacity onPress={() => handleDelete(item._id)} style={s.deleteBtn}>
-                        <Text style={s.deleteTxt}>Delete</Text>
-                      </TouchableOpacity>
-                    </View>
-                  )}
-                />
+              {/* Saved Addresses Header + Search */}
+              <View style={s.savedHeaderRow}>
+                <Text style={s.sectionTitle}>Saved Addresses</Text>
+                <TouchableOpacity style={s.addInlineBtn} onPress={() => setShowAddForm(true)} activeOpacity={0.8}>
+                  <Text style={s.addInlineTxt}>+ Add New</Text>
+                </TouchableOpacity>
+              </View>
+
+              {addresses.length > 3 && (
+                <View style={s.searchBox}>
+                  <SearchIcon size={16} color={theme.colors.brandPrimary} />
+                  <TextInput
+                    style={s.searchInput}
+                    placeholder="Filter saved addresses..."
+                    placeholderTextColor={theme.colors.ink400}
+                    value={searchQuery}
+                    onChangeText={setSearchQuery}
+                  />
+                </View>
               )}
 
-              <TouchableOpacity style={s.addNewBtn} onPress={() => setShowAddForm(true)}>
-                <Text style={s.addNewTxt}>+ Add new address</Text>
-              </TouchableOpacity>
+              {loading ? (
+                <ActivityIndicator size="small" color={theme.colors.brandPrimary} style={{ marginVertical: 28 }} />
+              ) : filteredAddresses.length === 0 ? (
+                <View style={s.emptyBox}>
+                  <Text style={s.emptyTitle}>
+                    {addresses.length === 0 ? 'No saved addresses yet' : 'No matching addresses'}
+                  </Text>
+                  <Text style={s.emptySub}>
+                    {addresses.length === 0
+                      ? 'Add your Home or Work address for one-tap checkout.'
+                      : 'Try clearing your filter query.'}
+                  </Text>
+                </View>
+              ) : (
+                <FlatList
+                  data={filteredAddresses}
+                  keyExtractor={item => item._id}
+                  showsVerticalScrollIndicator={false}
+                  contentContainerStyle={{ paddingBottom: 16 }}
+                  renderItem={({ item }) => {
+                    const lat = item.coordinates?.lat ?? item.location?.coordinates?.[1];
+                    const lng = item.coordinates?.lng ?? item.location?.coordinates?.[0];
+                    return (
+                      <View style={s.addressCard}>
+                        <TouchableOpacity
+                          style={s.addressContent}
+                          activeOpacity={0.8}
+                          onPress={() =>
+                            onSelect({
+                              name: item.name,
+                              fullAddress: item.fullAddress,
+                              lat,
+                              lng,
+                            })
+                          }
+                        >
+                          <View style={s.iconCircle}>
+                            <LocationPinIcon size={16} color={theme.colors.brandPrimary} />
+                          </View>
+                          <View style={s.addressTextCol}>
+                            <View style={s.addressTopRow}>
+                              <View style={s.addressLabelBadge}>
+                                <Text style={s.addressLabelText}>{(item.name || 'Saved').toUpperCase()}</Text>
+                              </View>
+                            </View>
+                            <Text style={s.addressDetail} numberOfLines={2}>
+                              {item.fullAddress}
+                            </Text>
+                          </View>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          onPress={() => handleDelete(item._id)}
+                          style={s.deleteBtn}
+                          disabled={deletingId === item._id}
+                        >
+                          {deletingId === item._id ? (
+                            <ActivityIndicator size="small" color={theme.colors.brandPrimary} />
+                          ) : (
+                            <Text style={s.deleteTxt}>Remove</Text>
+                          )}
+                        </TouchableOpacity>
+                      </View>
+                    );
+                  }}
+                />
+              )}
             </View>
           )}
         </View>
@@ -223,13 +404,21 @@ export function LocationSelectorModal({ visible, idToken, onClose, onSelect }: P
       <MapAddressPickerModal
         visible={showMapPicker}
         onClose={() => setShowMapPicker(false)}
-        initialLat={newCoords?.lat || (addresses.length > 0 && addresses[0].location?.coordinates?.[1]) || 24.7644}
-        initialLng={newCoords?.lng || (addresses.length > 0 && addresses[0].location?.coordinates?.[0]) || 85.0016}
+        initialLat={
+          newCoords?.lat ||
+          (addresses.length > 0 && (addresses[0].coordinates?.lat ?? addresses[0].location?.coordinates?.[1])) ||
+          24.7644
+        }
+        initialLng={
+          newCoords?.lng ||
+          (addresses.length > 0 && (addresses[0].coordinates?.lng ?? addresses[0].location?.coordinates?.[0])) ||
+          85.0016
+        }
         onSelectLocation={async (lat, lng) => {
           setNewCoords({ lat, lng });
           setCoordsSource('map');
           setShowMapPicker(false);
-          if (!newFullAddress) {
+          if (!newFullAddress.trim()) {
             const addr = await reverseGeocode({ latitude: lat, longitude: lng });
             setNewFullAddress(addr);
           }
@@ -240,40 +429,216 @@ export function LocationSelectorModal({ visible, idToken, onClose, onSelect }: P
 }
 
 const s = StyleSheet.create({
-  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
-  container: { backgroundColor: '#FFF', borderTopLeftRadius: 24, borderTopRightRadius: 24, maxHeight: '90%', minHeight: '50%' },
-  header: { flexDirection: 'row', justifyContent: 'space-between', padding: 20, borderBottomWidth: 1, borderColor: '#F3F4F6' },
-  title: { fontSize: 18, fontWeight: '800', color: '#1C2434' },
-  closeTxt: { color: '#6B7280', fontWeight: '600', fontSize: 15 },
-  listContainer: { padding: 20 },
-  liveLocBtn: { flexDirection: 'row', alignItems: 'center', padding: 16, backgroundColor: '#FEF2F2', borderRadius: 12, marginBottom: 24 },
-  liveLocTxt: { color: '#EF4444', fontWeight: '700', fontSize: 16, marginLeft: 12 },
-  sectionTitle: { fontSize: 16, fontWeight: '800', color: '#1C2434', marginBottom: 16 },
-  emptyTxt: { color: '#9CA3AF', marginBottom: 16 },
-  addressRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 16, paddingBottom: 16, borderBottomWidth: 1, borderColor: '#F3F4F6' },
-  addressContent: { flex: 1, flexDirection: 'row', alignItems: 'center' },
-  iconCircle: { width: 36, height: 36, borderRadius: 18, backgroundColor: '#F3F4F6', justifyContent: 'center', alignItems: 'center', marginRight: 12 },
+  overlay: {
+    flex: 1,
+    backgroundColor: 'rgba(24,24,27,0.6)',
+    justifyContent: 'flex-end',
+  },
+  container: {
+    backgroundColor: theme.colors.brandCanvasDark,
+    borderTopLeftRadius: 26,
+    borderTopRightRadius: 26,
+    maxHeight: '90%',
+    minHeight: '56%',
+    overflow: 'hidden',
+  },
+  handleBar: {
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: '#D4D4D8',
+    alignSelf: 'center',
+    marginTop: 10,
+  },
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    paddingBottom: 14,
+    backgroundColor: theme.colors.white,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.lineLight,
+  },
+  title: { fontSize: 18, fontWeight: '900', color: theme.colors.ink900 },
+  subtitle: { fontSize: 12, color: theme.colors.ink500, marginTop: 2, fontWeight: '500' },
+  closeBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: theme.colors.lineLight,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  closeTxt: { color: theme.colors.ink900, fontWeight: '900', fontSize: 14 },
+
+  listContainer: { padding: 18, flex: 1 },
+  liveLocCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 14,
+    backgroundColor: theme.colors.dark,
+    borderRadius: 16,
+    marginBottom: 20,
+    borderWidth: 1,
+    borderColor: 'rgba(225,29,72,0.4)',
+  },
+  livePinBadge: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: theme.colors.brandPrimary,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  liveLocTitle: { color: '#FFFFFF', fontWeight: '800', fontSize: 15 },
+  liveLocSub: { color: '#D4D4D8', fontSize: 11.5, marginTop: 2, fontWeight: '500' },
+  liveChevron: { color: theme.colors.brandRedLight, fontSize: 22, fontWeight: '700' },
+
+  savedHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  sectionTitle: { fontSize: 15, fontWeight: '900', color: theme.colors.ink900 },
+  addInlineBtn: {
+    backgroundColor: theme.colors.brandPrimarySoft,
+    borderWidth: 1,
+    borderColor: theme.colors.brandRedBorder,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  addInlineTxt: { color: theme.colors.brandPrimary, fontSize: 12, fontWeight: '800' },
+
+  searchBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: theme.colors.white,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    height: 42,
+    borderWidth: 1,
+    borderColor: theme.colors.line,
+    marginBottom: 12,
+  },
+  searchInput: { flex: 1, fontSize: 13.5, color: theme.colors.ink900, fontWeight: '600', paddingVertical: 0 },
+
+  emptyBox: {
+    alignItems: 'center',
+    paddingVertical: 28,
+    paddingHorizontal: 16,
+    backgroundColor: theme.colors.white,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: theme.colors.lineLight,
+  },
+  emptyTitle: { fontSize: 15, fontWeight: '800', color: theme.colors.ink900 },
+  emptySub: { fontSize: 12.5, color: theme.colors.ink500, textAlign: 'center', marginTop: 4 },
+
+  addressCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: theme.colors.white,
+    borderRadius: 16,
+    padding: 12,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: theme.colors.lineLight,
+    ...theme.shadow.card,
+  },
+  addressContent: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  iconCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: theme.colors.brandPrimarySoft,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
   addressTextCol: { flex: 1 },
-  addressName: { fontSize: 15, fontWeight: '700', color: '#1C2434' },
-  addressDetail: { fontSize: 13, color: '#6B7280', marginTop: 2 },
-  deleteBtn: { padding: 8 },
-  deleteTxt: { color: '#EF4444', fontSize: 13, fontWeight: '600' },
-  addNewBtn: { padding: 16, borderRadius: 12, borderWidth: 1, borderColor: '#D1D5DB', alignItems: 'center', borderStyle: 'dashed', marginTop: 8 },
-  addNewTxt: { color: '#1C2434', fontWeight: '700' },
-  
+  addressTopRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 4 },
+  addressLabelBadge: {
+    backgroundColor: theme.colors.brandPrimarySoft,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 5,
+  },
+  addressLabelText: { fontSize: 9.5, fontWeight: '900', color: theme.colors.brandPrimary, letterSpacing: 0.5 },
+  addressDetail: { fontSize: 13, color: theme.colors.ink700, fontWeight: '600', lineHeight: 18 },
+  deleteBtn: { paddingHorizontal: 8, paddingVertical: 6 },
+  deleteTxt: { color: theme.colors.brandPrimary, fontSize: 12, fontWeight: '800' },
+
   // Add form
-  addForm: { padding: 20 },
-  labelRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 12, marginBottom: 6 },
-  liveFillBtn: { backgroundColor: '#EEF2FF', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
-  liveFillTxt: { color: '#4F46E5', fontSize: 12, fontWeight: '700' },
-  label: { fontSize: 13, fontWeight: '600', color: '#4B5563' },
-  input: { borderWidth: 1, borderColor: '#D1D5DB', borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15, color: '#1C2434' },
-  mapBtn: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFFBEB', padding: 14, borderRadius: 12, marginTop: 16, borderWidth: 1, borderColor: '#FDE68A' },
-  mapBtnTxt: { color: '#D97706', fontWeight: '600', marginLeft: 8 },
-  row: { flexDirection: 'row', gap: 12, marginTop: 24 },
-  btn: { flex: 1, padding: 16, borderRadius: 12, alignItems: 'center' },
-  btnCancel: { backgroundColor: '#F3F4F6' },
-  btnCancelTxt: { color: '#4B5563', fontWeight: '700' },
-  btnSave: { backgroundColor: '#F5A623' },
-  btnSaveTxt: { color: '#FFF', fontWeight: '800' },
+  addForm: { padding: 20, paddingBottom: 32 },
+  formHeading: { fontSize: 16, fontWeight: '900', color: theme.colors.ink900, marginBottom: 14 },
+  presetRow: { flexDirection: 'row', gap: 8, marginBottom: 14 },
+  presetChip: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: theme.colors.white,
+    borderWidth: 1,
+    borderColor: theme.colors.line,
+  },
+  presetChipActive: { backgroundColor: theme.colors.brandPrimary, borderColor: theme.colors.brandPrimary },
+  presetChipText: { fontSize: 13, fontWeight: '700', color: theme.colors.ink700 },
+  presetChipTextActive: { color: '#FFFFFF' },
+
+  labelRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 6,
+    marginBottom: 8,
+  },
+  liveFillBtn: {
+    backgroundColor: theme.colors.brandPrimarySoft,
+    borderWidth: 1,
+    borderColor: theme.colors.brandRedBorder,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  liveFillTxt: { color: theme.colors.brandPrimary, fontSize: 11.5, fontWeight: '800' },
+  label: { fontSize: 13, fontWeight: '700', color: theme.colors.ink900, marginBottom: 6 },
+  input: {
+    backgroundColor: theme.colors.white,
+    borderWidth: 1,
+    borderColor: theme.colors.line,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 14,
+    color: theme.colors.ink900,
+    fontWeight: '600',
+  },
+  mapBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: theme.colors.brandPrimarySoft,
+    padding: 14,
+    borderRadius: 14,
+    marginTop: 14,
+    borderWidth: 1,
+    borderColor: theme.colors.brandRedBorder,
+  },
+  mapBtnPicked: {
+    backgroundColor: '#ECFDF5',
+    borderColor: '#A7F3D0',
+  },
+  mapBtnTitle: { color: theme.colors.brandPrimary, fontWeight: '800', fontSize: 13.5 },
+  mapBtnSub: { color: theme.colors.ink500, fontSize: 11.5, marginTop: 2, fontWeight: '500' },
+  mapBtnArrow: { color: theme.colors.brandPrimary, fontSize: 22, fontWeight: '700' },
+
+  row: { flexDirection: 'row', gap: 12, marginTop: 20 },
+  btn: { flex: 1, paddingVertical: 15, borderRadius: 14, alignItems: 'center', justifyContent: 'center' },
+  btnCancel: { backgroundColor: theme.colors.lineLight },
+  btnCancelTxt: { color: theme.colors.ink700, fontWeight: '800', fontSize: 14 },
+  btnSave: { backgroundColor: theme.colors.brandPrimary, ...theme.shadow.heavy },
+  btnSaveTxt: { color: '#FFF', fontWeight: '900', fontSize: 14 },
 });

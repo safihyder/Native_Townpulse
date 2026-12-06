@@ -387,13 +387,11 @@ export function UserHomeTab({
       {/* ── Clean Light Header ───────────────────────────────────── */}
       <View style={s.header}>
         <View style={s.headerLeft}>
-          <View style={s.brandLogoWrap}>
-            <Image
-              source={require('../../../assets/images/logo.png')}
-              style={s.brandLogo}
-              resizeMode="contain"
-            />
-          </View>
+          <Image
+            source={require('../../../assets/images/logo.png')}
+            style={s.brandLogo}
+            resizeMode="contain"
+          />
           <LocationPinIcon size={22} color={THEME.red} />
           <View style={s.headerLocationCol}>
             <Text style={s.deliveryLabel}>DELIVERING TO</Text>
@@ -763,16 +761,7 @@ const s = StyleSheet.create({
     borderBottomWidth: 1,
     borderBottomColor: '#F4F4F5',
   },
-  brandLogoWrap: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    backgroundColor: '#8D0124',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 3,
-  },
-  brandLogo: { width: '100%', height: '100%' },
+  brandLogo: { width: 42, height: 42 },
   headerLeft: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },
   headerLocationCol: { flex: 1 },
   deliveryLabel: { fontSize: 9, color: THEME.red, fontWeight: '800', letterSpacing: 0.7 },

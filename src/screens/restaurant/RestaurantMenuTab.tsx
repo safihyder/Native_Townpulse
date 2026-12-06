@@ -6,6 +6,7 @@ import { useToast } from '../../context/ToastContext';
 import { launchImageLibrary } from 'react-native-image-picker';
 import ReactNativeBlobUtil from 'react-native-blob-util';
 import { pick } from '@react-native-documents/picker';
+import Share from 'react-native-share';
 import * as xlsx from 'xlsx';
 
 import { ActionButton } from '../../components/ActionButton';
@@ -45,6 +46,7 @@ export function RestaurantMenuTab({ restaurant, myItems, setMyItems, apiFetch }:
   const [itemAddons, setItemAddons] = useState<Addon[]>([]);
   const [isCreatingItem, setIsCreatingItem] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
+  const [downloadingTemplate, setDownloadingTemplate] = useState(false);
   const [uploadProgress, setUploadProgress] = useState({ active: false, pct: 0 });
 
   const getToken = async () => getFreshFirebaseIdToken();
@@ -130,6 +132,35 @@ export function RestaurantMenuTab({ restaurant, myItems, setMyItems, apiFetch }:
     } catch (err: any) {
       setUploadProgress({ active: false, pct: 0 });
       showToast({ type: 'error', title: 'Upload Error', body: err.message });
+    }
+  };
+
+  const handleDownloadTemplate = async () => {
+    try {
+      setDownloadingTemplate(true);
+      const destPath = `${ReactNativeBlobUtil.fs.dirs.CacheDir}/townpulse_menu_template.xlsx`;
+      const res = await ReactNativeBlobUtil.config({
+        fileCache: true,
+        path: destPath,
+      }).fetch('GET', `${appConfig.apiBaseUrl}/api/items/bulk/template`);
+
+      const status = res.info().status;
+      if (status < 200 || status >= 300) {
+        throw new Error(`Failed to download template (${status})`);
+      }
+
+      await Share.open({
+        url: `file://${res.path()}`,
+        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        filename: 'townpulse_menu_template.xlsx',
+        title: 'Save Menu Template',
+      });
+    } catch (err: any) {
+      if (!err?.message?.toLowerCase().includes('cancel') && !err?.message?.includes('User did not share')) {
+        showToast({ type: 'error', title: 'Template Error', body: err.message || 'Could not download template.' });
+      }
+    } finally {
+      setDownloadingTemplate(false);
     }
   };
 
@@ -330,9 +361,22 @@ export function RestaurantMenuTab({ restaurant, myItems, setMyItems, apiFetch }:
       {/* Bulk Import */}
       <View style={styles.card}>
         <Text style={styles.cardTitle}>Bulk Import (.xlsx)</Text>
-        <Text style={styles.muted}>Upload an Excel file to mass-import items.</Text>
-        <View style={{ marginTop: 10 }}>
-          <ActionButton label="Select Excel File" onPress={handleBulkUpload} variant="primary" />
+        <Text style={styles.muted}>
+          1. Download the Excel template, fill in your menu items, and upload the .xlsx file.
+        </Text>
+        <View style={{ marginTop: 12, gap: 10 }}>
+          <ActionButton
+            label="Download Excel Template"
+            onPress={handleDownloadTemplate}
+            isLoading={downloadingTemplate}
+            variant="secondary"
+          />
+          <ActionButton
+            label="Select Excel File"
+            onPress={handleBulkUpload}
+            isLoading={isBusy}
+            variant="primary"
+          />
         </View>
       </View>
 
