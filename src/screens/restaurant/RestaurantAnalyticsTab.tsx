@@ -300,32 +300,91 @@ export function RestaurantAnalyticsTab({ dashboard, apiFetch }: Props) {
     };
   }, [orderHistory, dashboard, fDateRange, fOrderType, fPayment, fPaymentStatus, fSettlement, fTimeSlot, customFrom, customTo]);
 
+  const activeFilterCount = [
+    fDateRange !== 'All',
+    fOrderType !== 'All',
+    fPayment !== 'All',
+    fPaymentStatus !== 'All',
+    fSettlement !== 'All',
+    fTimeSlot !== 'All',
+  ].filter(Boolean).length;
+
+  const avgOrderValue = totalOrders > 0 ? Math.round(gross / totalOrders) : 0;
+
   return (
     <ScrollView
       contentContainerStyle={styles.scroll}
       showsVerticalScrollIndicator={false}
       keyboardShouldPersistTaps="handled">
 
-      {/* Greeting Card */}
-      <View style={styles.greetingCard}>
-        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-          <View style={{ flex: 1, marginRight: 8 }}>
-            <Text style={styles.greetingTitle} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>Restaurant Overview</Text>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Text style={styles.greetingSub}>Your business at a glance</Text>
+      {/* Hero Overview Card */}
+      <View style={styles.heroCard}>
+        <View style={styles.heroTopRow}>
+          <View style={{ flex: 1, marginRight: 10 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Text style={styles.heroTitle} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
+                Restaurant Overview
+              </Text>
               {historyLoading && <ActivityIndicator size="small" color="#F5A623" />}
             </View>
+            <Text style={styles.heroSub}>
+              {fDateRange === 'Custom' && (customFrom || customTo)
+                ? `${customFrom ? fmtDate(customFrom) : '...'} → ${customTo ? fmtDate(customTo) : 'Today'}`
+                : `${fDateRange} · ${totalOrders} orders`}
+            </Text>
           </View>
-          <TouchableOpacity activeOpacity={0.6} style={styles.dropdownBtn} onPress={() => setShowFilters(!showFilters)}>
-            <Text style={styles.dropdownBtnText}>{showFilters ? 'Hide Filters' : 'Show Filters'}</Text>
+          <TouchableOpacity
+            activeOpacity={0.7}
+            style={[styles.heroFilterBtn, showFilters && styles.heroFilterBtnActive]}
+            onPress={() => setShowFilters(!showFilters)}
+          >
+            <Text style={[styles.heroFilterText, showFilters && { color: '#1C2434' }]}>
+              {showFilters ? 'Hide Filters' : `Filters${activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}`}
+            </Text>
           </TouchableOpacity>
+        </View>
+
+        <View style={styles.heroMetricsRow}>
+          <View style={styles.heroMetricBox}>
+            <Text style={styles.heroMetricLabel}>NET EARNINGS</Text>
+            <Text style={styles.heroMetricValue}>{'\u20B9'}{net.toLocaleString('en-IN')}</Text>
+          </View>
+          <View style={styles.heroDivider} />
+          <View style={styles.heroMetricBox}>
+            <Text style={styles.heroMetricLabel}>GROSS SALES</Text>
+            <Text style={[styles.heroMetricValue, { color: '#FDE68A' }]}>{'\u20B9'}{gross.toLocaleString('en-IN')}</Text>
+          </View>
+          <View style={styles.heroDivider} />
+          <View style={styles.heroMetricBox}>
+            <Text style={styles.heroMetricLabel}>AVG ORDER</Text>
+            <Text style={[styles.heroMetricValue, { color: '#A7F3D0' }]}>{'\u20B9'}{avgOrderValue.toLocaleString('en-IN')}</Text>
+          </View>
         </View>
       </View>
 
       {/* Filters Drawer */}
       {showFilters && (
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Filters</Text>
+          <View style={styles.cardHeaderRow}>
+            <Text style={[styles.cardTitle, { marginBottom: 0 }]}>Filters</Text>
+            {activeFilterCount > 0 && (
+              <TouchableOpacity
+                activeOpacity={0.7}
+                onPress={() => {
+                  setFDateRange('All');
+                  setFOrderType('All');
+                  setFPayment('All');
+                  setFPaymentStatus('All');
+                  setFSettlement('All');
+                  setFTimeSlot('All');
+                  setCustomFrom(null);
+                  setCustomTo(null);
+                }}
+              >
+                <Text style={{ color: '#EA580C', fontSize: 12, fontWeight: '800' }}>Reset All</Text>
+              </TouchableOpacity>
+            )}
+          </View>
           
           <Text style={styles.filterLabel}>Date Range</Text>
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow}>
@@ -542,25 +601,44 @@ export function RestaurantAnalyticsTab({ dashboard, apiFetch }: Props) {
 
         {/* % summary row */}
         <View style={styles.pctRow}>
-          <View style={[styles.pctPill, { backgroundColor: '#ECFDF5' }]}>
+          <View style={[styles.pctPill, { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0', borderWidth: 1 }]}>
             <Text style={[styles.pctNum, { color: '#15803D' }]}>{acceptedPct}%</Text>
-            <Text style={styles.pctLabel}>Accepted</Text>
+            <Text style={styles.pctLabel}>Accepted ({totalAccepted})</Text>
           </View>
-          <View style={[styles.pctPill, { backgroundColor: '#FEF2F2' }]}>
+          <View style={[styles.pctPill, { backgroundColor: '#FEF2F2', borderColor: '#FECACA', borderWidth: 1 }]}>
             <Text style={[styles.pctNum, { color: '#EF4444' }]}>{rejectedPct}%</Text>
-            <Text style={styles.pctLabel}>Rejected</Text>
+            <Text style={styles.pctLabel}>Rejected ({totalRejected})</Text>
           </View>
-          <View style={[styles.pctPill, { backgroundColor: '#FFF7ED' }]}>
-            <Text style={[styles.pctNum, { color: '#F5A623' }]}>{totalAccepted + totalRejected}</Text>
+          <View style={[styles.pctPill, { backgroundColor: '#FFF7ED', borderColor: '#FED7AA', borderWidth: 1 }]}>
+            <Text style={[styles.pctNum, { color: '#D97706' }]}>{totalAccepted + totalRejected}</Text>
             <Text style={styles.pctLabel}>Total</Text>
           </View>
         </View>
+
+        {(acceptedPct + rejectedPct) > 0 && (
+          <View style={styles.progressTrack}>
+            <View style={[styles.progressAccept, { flex: Math.max(acceptedPct, 0) }]} />
+            <View style={[styles.progressReject, { flex: Math.max(rejectedPct, 0) }]} />
+          </View>
+        )}
       </View>
 
       {/* Charts */}
       {ordersBrk?.length > 0 && (chartMode === 'bar' || chartMode === 'both') && (
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Orders Trend</Text>
+          <View style={styles.cardHeaderRow}>
+            <Text style={[styles.cardTitle, { marginBottom: 0 }]}>Orders Trend</Text>
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                <View style={{ width: 8, height: 8, backgroundColor: '#22C55E', borderRadius: 4 }} />
+                <Text style={{ fontSize: 10, fontWeight: '700', color: '#4B5563' }}>Accepted</Text>
+              </View>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                <View style={{ width: 8, height: 8, backgroundColor: '#EF4444', borderRadius: 4 }} />
+                <Text style={{ fontSize: 10, fontWeight: '700', color: '#4B5563' }}>Rejected</Text>
+              </View>
+            </View>
+          </View>
           <View style={styles.chartBox}>
             <OrdersBarChart data={ordersBrk} />
           </View>
@@ -579,7 +657,10 @@ export function RestaurantAnalyticsTab({ dashboard, apiFetch }: Props) {
       {/* Revenue bar */}
       {dailyRev?.length > 0 && (
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Revenue Trend</Text>
+          <View style={styles.cardHeaderRow}>
+            <Text style={[styles.cardTitle, { marginBottom: 0 }]}>Revenue Trend</Text>
+            <Text style={styles.cardSubtitleBadge}>{dailyRev.length} days</Text>
+          </View>
           <View style={styles.chartBox}>
             <NativeBarChart data={dailyRev.map((d: any) => ({ label: d.date.slice(5), value: d.revenue }))} height={150} />
           </View>
@@ -589,39 +670,61 @@ export function RestaurantAnalyticsTab({ dashboard, apiFetch }: Props) {
       {/* Revenue Line Chart */}
       {dailyRev?.length > 1 && (
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Revenue Growth</Text>
+          <View style={styles.cardHeaderRow}>
+            <Text style={[styles.cardTitle, { marginBottom: 0 }]}>Revenue Growth</Text>
+            <Text style={styles.cardSubtitleBadge}>{'\u20B9'}{gross.toLocaleString('en-IN')}</Text>
+          </View>
           <View style={styles.chartBox}>
-            <NativeLineChart data={dailyRev.map((d: any) => ({ label: d.date.slice(5), value: d.revenue }))} height={180} />
+            <NativeLineChart data={dailyRev.map((d: any) => ({ label: d.date.slice(5), value: d.revenue }))} height={180} color="#F5A623" />
           </View>
         </View>
       )}
 
       {/* Financial Overview */}
       <View style={styles.card}>
-        <Text style={styles.cardTitle}>Financial Overview</Text>
+        <Text style={styles.cardTitle}>Performance Metrics</Text>
         <View style={styles.statGrid}>
-          <StatCard label="Gross" value={`\u20B9${gross}`} bg="#ECFDF5" accent="#059669" />
-          <StatCard label="Net" value={`\u20B9${net}`} bg="#FFF7ED" accent="#F5A623" />
-          <StatCard label="Total Orders" value={`${totalOrders}`} bg="#FEF2F2" accent="#EA580C" />
+          <StatCard label="Total Orders" value={`${totalOrders}`} bg="#FFF7ED" accent="#EA580C" />
           <StatCard label="Commission" value={`${commRate}%`} bg="#FEF2F2" accent="#EF4444" />
-          <StatCard label="Rating" value={`${dashboard?.rating ?? 0}`} bg="#FFFBEB" accent="#CA8A04" />
+          <StatCard label="Rating" value={`${dashboard?.rating ?? 0} ★`} bg="#FFFBEB" accent="#CA8A04" />
           <StatCard label="Reviews" value={`${dashboard?.numReviews ?? 0}`} bg="#F5F3FF" accent="#7C3AED" />
-          <StatCard label="Avg Prep" value={dashboard?.averagePrepMinutes != null ? `${dashboard.averagePrepMinutes}m` : '--'} bg="#ECFDF5" accent="#16A34A" />
+          <StatCard label="Avg Prep Time" value={dashboard?.averagePrepMinutes != null ? `${dashboard.averagePrepMinutes} min` : '--'} bg="#ECFDF5" accent="#16A34A" />
+          <StatCard label="Avg Order Value" value={`\u20B9${avgOrderValue}`} bg="#EFF6FF" accent="#2563EB" />
         </View>
       </View>
 
       {/* Top Selling Items */}
       <View style={styles.card}>
-        <Text style={styles.cardTitle}>Top Selling Items</Text>
-        {topItems?.length > 0 ? topItems.map((item: any) => (
-          <View key={item._id} style={styles.listRow}>
-            <View style={styles.listDot} />
-            <View style={{ flex: 1 }}>
-              <Text style={styles.listMain}>{item.name}</Text>
-              <Text style={styles.listSub}>Sold: {item.totalSold} · {'\u20B9'}{item.revenue}</Text>
-            </View>
-          </View>
-        )) : <Text style={styles.muted}>No sales data matching filters.</Text>}
+        <View style={styles.cardHeaderRow}>
+          <Text style={[styles.cardTitle, { marginBottom: 0 }]}>Top Selling Items</Text>
+          {topItems?.length > 0 && <Text style={styles.cardSubtitleBadge}>Top {topItems.length}</Text>}
+        </View>
+        {topItems?.length > 0 ? (() => {
+          const maxSold = Math.max(1, ...topItems.map((x: any) => x.totalSold || 0));
+          return topItems.map((item: any, idx: number) => {
+            const rankColors = ['#F59E0B', '#9CA3AF', '#D97706'];
+            const rankBg = idx < 3 ? rankColors[idx] : '#E5E7EB';
+            const rankText = idx < 3 ? '#FFFFFF' : '#4B5563';
+            const pct = Math.max(8, Math.round(((item.totalSold || 0) / maxSold) * 100));
+            return (
+              <View key={item._id || idx} style={[styles.listRow, idx === topItems.length - 1 && { borderBottomWidth: 0, paddingBottom: 2 }]}>
+                <View style={[styles.rankBadge, { backgroundColor: rankBg }]}>
+                  <Text style={[styles.rankText, { color: rankText }]}>#{idx + 1}</Text>
+                </View>
+                <View style={{ flex: 1 }}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <Text style={styles.listMain} numberOfLines={1}>{item.name}</Text>
+                    <Text style={styles.listRev}>{'\u20B9'}{(item.revenue || 0).toLocaleString('en-IN')}</Text>
+                  </View>
+                  <View style={styles.itemBarTrack}>
+                    <View style={[styles.itemBarFill, { width: `${pct}%` }]} />
+                  </View>
+                  <Text style={styles.listSub}>{item.totalSold} units sold</Text>
+                </View>
+              </View>
+            );
+          });
+        })() : <Text style={styles.muted}>No sales data matching filters.</Text>}
       </View>
 
       <View style={{ height: 20 }} />
@@ -653,24 +756,26 @@ function StatCard({ label, value, bg, accent }: { label: string; value: string; 
 function OrdersBarChart({ data }: { data: { date: string; accepted: number; rejected: number }[] }) {
   const maxVal = Math.max(1, ...data.flatMap(d => [d.accepted, d.rejected]));
   return (
-    <View style={{ height: 160 }}>
+    <View style={{ height: 150 }}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-        <View style={{ flexDirection: 'row', alignItems: 'flex-end', height: 140, gap: 14, paddingHorizontal: 8, minWidth: '100%' }}>
+        <View style={{ flexDirection: 'row', alignItems: 'flex-end', height: 138, gap: 14, paddingHorizontal: 6, minWidth: '100%' }}>
           {data.map((d, i) => (
-            <View key={i} style={{ width: 28, alignItems: 'center', gap: 4 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 2 }}>
-                <View style={{ width: 12, height: Math.max(4, (d.accepted / maxVal) * 100), backgroundColor: '#22C55E', borderTopLeftRadius: 3, borderTopRightRadius: 3 }} />
-                <View style={{ width: 12, height: Math.max(4, (d.rejected / maxVal) * 100), backgroundColor: '#EF4444', borderTopLeftRadius: 3, borderTopRightRadius: 3 }} />
+            <View key={i} style={{ width: 30, alignItems: 'center', gap: 4 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'flex-end', gap: 3 }}>
+                <View style={{ alignItems: 'center' }}>
+                  {d.accepted > 0 && <Text style={{ fontSize: 8, color: '#15803D', fontWeight: '800', marginBottom: 2 }}>{d.accepted}</Text>}
+                  <View style={{ width: 12, height: Math.max(4, (d.accepted / maxVal) * 92), backgroundColor: '#22C55E', borderTopLeftRadius: 4, borderTopRightRadius: 4 }} />
+                </View>
+                <View style={{ alignItems: 'center' }}>
+                  {d.rejected > 0 && <Text style={{ fontSize: 8, color: '#EF4444', fontWeight: '800', marginBottom: 2 }}>{d.rejected}</Text>}
+                  <View style={{ width: 12, height: Math.max(4, (d.rejected / maxVal) * 92), backgroundColor: '#EF4444', borderTopLeftRadius: 4, borderTopRightRadius: 4 }} />
+                </View>
               </View>
-              <Text style={{ fontSize: 9, color: '#6B7280' }}>{d.date.slice(5)}</Text>
+              <Text style={{ fontSize: 9, color: '#6B7280', fontWeight: '600' }}>{d.date.slice(5)}</Text>
             </View>
           ))}
         </View>
       </ScrollView>
-      <View style={{ position: 'absolute', right: 0, top: -20, gap: 4, flexDirection: 'row' }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}><View style={{ width: 8, height: 8, backgroundColor: '#22C55E', borderRadius: 2 }} /><Text style={{ fontSize: 9, color: '#374151' }}>Accepted</Text></View>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4, marginLeft: 8 }}><View style={{ width: 8, height: 8, backgroundColor: '#EF4444', borderRadius: 2 }} /><Text style={{ fontSize: 9, color: '#374151' }}>Rejected</Text></View>
-      </View>
     </View>
   );
 }
@@ -707,21 +812,91 @@ function PieChart({ accepted, rejected }: { accepted: number; rejected: number }
 // ─── Styles ────────────────────────────────────────────────────────────────────
 const styles = StyleSheet.create({
   scroll: { padding: 16, paddingBottom: 32 },
-  greetingCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    padding: 20,
-    marginBottom: 12,
-    borderWidth: 1,
-    borderColor: '#F3F4F6',
-    elevation: 2,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 8,
+  heroCard: {
+    backgroundColor: '#1C2434',
+    borderRadius: 20,
+    padding: 18,
+    marginBottom: 14,
+    elevation: 4,
+    shadowColor: '#1C2434',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.18,
+    shadowRadius: 14,
   },
-  greetingTitle: { color: '#1C2434', fontSize: 17, fontWeight: '900' },
-  greetingSub: { color: '#9CA3AF', fontSize: 12, marginTop: 4 },
+  heroTopRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  heroTitle: { color: '#FFFFFF', fontSize: 19, fontWeight: '900' },
+  heroSub: { color: '#9CA3AF', fontSize: 12, marginTop: 3, fontWeight: '600' },
+  heroFilterBtn: {
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
+  },
+  heroFilterBtnActive: {
+    backgroundColor: '#F5A623',
+    borderColor: '#F5A623',
+  },
+  heroFilterText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
+  heroMetricsRow: {
+    flexDirection: 'row',
+    backgroundColor: 'rgba(255,255,255,0.07)',
+    borderRadius: 14,
+    paddingVertical: 12,
+    paddingHorizontal: 10,
+    alignItems: 'center',
+  },
+  heroMetricBox: { flex: 1, alignItems: 'center' },
+  heroMetricLabel: { color: '#9CA3AF', fontSize: 9, fontWeight: '800', letterSpacing: 0.6 },
+  heroMetricValue: { color: '#FFFFFF', fontSize: 17, fontWeight: '900', marginTop: 4 },
+  heroDivider: { width: 1, height: 28, backgroundColor: 'rgba(255,255,255,0.12)' },
+  cardSubtitleBadge: {
+    backgroundColor: '#FFF7ED',
+    color: '#D97706',
+    fontSize: 11,
+    fontWeight: '800',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    overflow: 'hidden',
+  },
+  progressTrack: {
+    flexDirection: 'row',
+    height: 8,
+    borderRadius: 999,
+    overflow: 'hidden',
+    backgroundColor: '#F3F4F6',
+    marginTop: 12,
+  },
+  progressAccept: { backgroundColor: '#22C55E' },
+  progressReject: { backgroundColor: '#EF4444' },
+  rankBadge: {
+    width: 28,
+    height: 28,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  rankText: { fontSize: 11, fontWeight: '900' },
+  listRev: { color: '#1C2434', fontSize: 14, fontWeight: '800', marginLeft: 8 },
+  itemBarTrack: {
+    height: 5,
+    backgroundColor: '#F3F4F6',
+    borderRadius: 999,
+    marginTop: 6,
+    overflow: 'hidden',
+  },
+  itemBarFill: {
+    height: '100%',
+    backgroundColor: '#F5A623',
+    borderRadius: 999,
+  },
   card: {
     backgroundColor: '#FFFFFF',
     borderRadius: 16,

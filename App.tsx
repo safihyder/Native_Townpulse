@@ -1,5 +1,12 @@
 import React, { startTransition, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, StatusBar, StyleSheet, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Alert,
+  StatusBar,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAppUpdateCheck } from './src/hooks/useAppUpdateCheck';
@@ -119,7 +126,7 @@ function App(): React.JSX.Element {
     );
 
     // Update session state
-    setDashboardSession((prev) => {
+    setDashboardSession(prev => {
       if (!prev) return null;
       return {
         ...prev,
@@ -134,7 +141,11 @@ function App(): React.JSX.Element {
   };
 
   // App Update Check — works for ALL roles
-  const { updateStatus, shouldShow: showUpdateModal, dismiss: dismissUpdate } = useAppUpdateCheck();
+  const {
+    updateStatus,
+    shouldShow: showUpdateModal,
+    dismiss: dismissUpdate,
+  } = useAppUpdateCheck();
 
   const phoneEntryMode =
     screen === 'verify-google-phone' ? 'google-link' : 'phone-sign-in';
@@ -163,7 +174,9 @@ function App(): React.JSX.Element {
             fallbackName: firebaseUser.displayName || 'TownPulse User',
             fallbackPhone: firebaseUser.phoneNumber,
             fallbackEmail: firebaseUser.email,
-            providerIds: firebaseUser.providerData.map((p: any) => p.providerId),
+            providerIds: firebaseUser.providerData.map(
+              (p: any) => p.providerId,
+            ),
           });
 
           if (isMounted) {
@@ -176,23 +189,36 @@ function App(): React.JSX.Element {
           try {
             const fcmToken = await messaging().getToken();
             if (fcmToken) {
-              await fetch(`${(await import('./src/config/appConfig')).appConfig.apiBaseUrl}/api/auth/fcm-token`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
-                body: JSON.stringify({ token: fcmToken }),
-              });
+              await fetch(
+                `${(
+                  await import('./src/config/appConfig')
+                ).appConfig.apiBaseUrl
+                }/api/auth/fcm-token`,
+                {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${idToken}`,
+                  },
+                  body: JSON.stringify({ token: fcmToken }),
+                },
+              );
             }
           } catch { }
         } else {
           if (isMounted) {
-            setInitialScreen(hasOnboarded === 'true' ? 'landing' : 'onboarding');
+            setInitialScreen(
+              hasOnboarded === 'true' ? 'landing' : 'onboarding',
+            );
             setIsAuthReady(true);
           }
         }
       } catch (err) {
         if (isMounted) {
           // If sync fails, fallback to landing or onboarding
-          const hasOnboarded = await AsyncStorage.getItem('@tp_onboarding_done');
+          const hasOnboarded = await AsyncStorage.getItem(
+            '@tp_onboarding_done',
+          );
           setInitialScreen(hasOnboarded === 'true' ? 'landing' : 'onboarding');
           setIsAuthReady(true);
         }
@@ -243,23 +269,29 @@ function App(): React.JSX.Element {
       startTransition(() => setScreen('dashboard'));
 
       // Fire FCM token sync asynchronously in the background
-      messaging().getToken().then(async (fcmToken) => {
-        if (fcmToken) {
-          const cfg = (await import('./src/config/appConfig')).appConfig;
-          await fetch(`${cfg.apiBaseUrl}/api/auth/fcm-token`, {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${idToken}`,
-            },
-            body: JSON.stringify({ token: fcmToken }),
-          }).catch(() => {});
-        }
-      }).catch(() => {});
+      messaging()
+        .getToken()
+        .then(async fcmToken => {
+          if (fcmToken) {
+            const cfg = (await import('./src/config/appConfig')).appConfig;
+            await fetch(`${cfg.apiBaseUrl}/api/auth/fcm-token`, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${idToken}`,
+              },
+              body: JSON.stringify({ token: fcmToken }),
+            }).catch(() => { });
+          }
+        })
+        .catch(() => { });
     } catch (error: any) {
+      console.error('[openDashboard Error]', error?.message, error?.stack);
       const msg = error?.message || '';
       if (msg.includes('400') || msg.includes('already linked')) {
-        setErrorMessage("This phone number is already linked to another account. Please sign in with Google.");
+        setErrorMessage(
+          'This phone number is already linked to another account. Please sign in with Google.',
+        );
       } else {
         setErrorMessage(`Unable to sync profile: ${msg || 'Unknown error'}`);
       }
@@ -415,55 +447,66 @@ function App(): React.JSX.Element {
           />
         )}
 
-        {(screen === 'landing' || screen === 'phone-entry' || screen === 'verify-google-phone' || screen === 'otp') && (
-          <AuthUnifiedScreen
-            isBusy={isBusy}
-            errorMessage={errorMessage}
-            otpSent={!!otpSession || screen === 'otp'}
-        isGoogleLinked={screen === 'verify-google-phone' || (screen === 'otp' && otpSession?.mode === 'google-link')}
-            onSendOtp={(phone) => startOtpFlow(phone, phoneEntryMode)}
-            onVerifyOtp={async (code, email) => {
-              if (!otpSession?.confirmation) return;
-              setIsBusy(true);
-              setErrorMessage(null);
-              // Guard: prevent onAuthStateChanged from racing with this handler
-              otpVerifyInProgressRef.current = true;
-              try {
-                const phoneCredential = auth.PhoneAuthProvider.credential(otpSession.confirmation.verificationId, code);
-                await auth().signInWithCredential(phoneCredential);
-
-                // Pass the user-entered email directly to openDashboard.
-                // openDashboard passes it as fallbackEmail to syncTownPulseUser,
-                // which sends it in the complete-profile body for new users.
-                await openDashboard(email || undefined);
-              } catch (error: any) {
-                setErrorMessage(error.message || 'Invalid OTP');
-              } finally {
-                otpVerifyInProgressRef.current = false;
-                setIsBusy(false);
+        {(screen === 'landing' ||
+          screen === 'phone-entry' ||
+          screen === 'verify-google-phone' ||
+          screen === 'otp') && (
+            <AuthUnifiedScreen
+              isBusy={isBusy}
+              errorMessage={errorMessage}
+              otpSent={!!otpSession || screen === 'otp'}
+              isGoogleLinked={
+                screen === 'verify-google-phone' ||
+                (screen === 'otp' && otpSession?.mode === 'google-link')
               }
-            }}
-            onGoogleSignIn={handleGooglePress}
-            phoneDraft={phoneDraft}
-            onChangePhone={(value) => {
-              setPhoneDraft(value);
-              if (errorMessage) setErrorMessage(null);
-            }}
-            otpDraft={otpCode}
-            onChangeOtp={(value) => {
-              setOtpCode(value);
-              if (errorMessage) setErrorMessage(null);
-            }}
-            emailDraft={emailDraft}
-            onChangeEmail={(value) => {
-              setEmailDraft(value);
-              if (errorMessage) setErrorMessage(null);
-            }}
-          />
-        )}
+              onSendOtp={phone => startOtpFlow(phone, phoneEntryMode)}
+              onVerifyOtp={async (code, email) => {
+                if (!otpSession?.confirmation) return;
+                setIsBusy(true);
+                setErrorMessage(null);
+                // Guard: prevent onAuthStateChanged from racing with this handler
+                otpVerifyInProgressRef.current = true;
+                try {
+                  if (otpSession.mode === 'google-link') {
+                    await confirmPhoneLinkOtp(otpSession.confirmation, code);
+                  } else {
+                    await confirmOtpCode(otpSession.confirmation, code);
+                  }
 
-        {screen === 'dashboard' && dashboardSession && (
-          dashboardSession.user.role === 'restaurant_owner' ? (
+                  // Pass the user-entered email directly to openDashboard.
+                  // openDashboard passes it as fallbackEmail to syncTownPulseUser,
+                  // which sends it in the complete-profile body for new users.
+                  await openDashboard(email || undefined);
+                } catch (error: any) {
+                  console.error('[onVerifyOtp Error]', error?.message, error?.stack);
+                  setErrorMessage(error.message || 'Invalid OTP');
+                } finally {
+                  otpVerifyInProgressRef.current = false;
+                  setIsBusy(false);
+                }
+              }}
+              onGoogleSignIn={handleGooglePress}
+              phoneDraft={phoneDraft}
+              onChangePhone={value => {
+                setPhoneDraft(value);
+                if (errorMessage) setErrorMessage(null);
+              }}
+              otpDraft={otpCode}
+              onChangeOtp={value => {
+                setOtpCode(value);
+                if (errorMessage) setErrorMessage(null);
+              }}
+              emailDraft={emailDraft}
+              onChangeEmail={value => {
+                setEmailDraft(value);
+                if (errorMessage) setErrorMessage(null);
+              }}
+            />
+          )}
+
+        {screen === 'dashboard' &&
+          dashboardSession &&
+          (dashboardSession.user.role === 'restaurant_owner' ? (
             <RestaurantDashboardScreen
               currentStepLabel={currentStepLabel}
               onSignOut={handleSignOut}
@@ -480,8 +523,7 @@ function App(): React.JSX.Element {
               onSignOut={handleSignOut}
               onSessionUpdate={setDashboardSession}
             />
-          )
-        )}
+          ))}
         {/* App Update Modal — shown on top of everything for all roles */}
         {showUpdateModal && updateStatus && (
           <AppUpdateModal

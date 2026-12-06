@@ -123,9 +123,11 @@ function QtyControl({ item, restaurant, onCustomize, onBlockedAdd, variant = 'de
   const price = effectivePrice(item);
   const isCustomizable = (item.hasVariants && (item.variants?.length ?? 0) > 0) || (item.globalAddOns?.length ?? 0) > 0;
   const isUnserviceable = restaurant.isServiceable === false;
+  const isClosed = restaurant.isOpen === false;
+  const isBlocked = isClosed || isUnserviceable;
 
   const doAdd = () => {
-    if (isUnserviceable) {
+    if (isBlocked) {
       onBlockedAdd?.();
       return;
     }
@@ -142,7 +144,7 @@ function QtyControl({ item, restaurant, onCustomize, onBlockedAdd, variant = 'de
   if (variant === 'card') {
     if (qty === 0) {
       return (
-        <TouchableOpacity onPress={doAdd} activeOpacity={0.8} style={isUnserviceable ? { opacity: 0.45 } : undefined}>
+        <TouchableOpacity onPress={doAdd} activeOpacity={0.8} style={isBlocked ? { opacity: 0.4 } : undefined}>
           <PlusCircle size={30} />
         </TouchableOpacity>
       );
@@ -153,7 +155,7 @@ function QtyControl({ item, restaurant, onCustomize, onBlockedAdd, variant = 'de
           <Text style={ms.stepIconSmall}>−</Text>
         </TouchableOpacity>
         <Text style={ms.stepCountSmall}>{qty}</Text>
-        <TouchableOpacity onPress={doAdd} style={ms.stepBtnSmall}>
+        <TouchableOpacity onPress={doAdd} style={[ms.stepBtnSmall, isBlocked && { opacity: 0.4 }]}>
           <Text style={ms.stepIconSmall}>+</Text>
         </TouchableOpacity>
       </View>
@@ -163,9 +165,13 @@ function QtyControl({ item, restaurant, onCustomize, onBlockedAdd, variant = 'de
   // default variant
   if (qty === 0) {
     return (
-      <TouchableOpacity style={[ms.addBtn, isUnserviceable && ms.addBtnDisabled]} onPress={doAdd} activeOpacity={0.8}>
-        <Text style={[ms.addBtnText, isUnserviceable && ms.addBtnTextDisabled]}>ADD</Text>
-        <Text style={[ms.addBtnPlus, isUnserviceable && ms.addBtnTextDisabled]}>+</Text>
+      <TouchableOpacity style={[ms.addBtn, isBlocked && ms.addBtnDisabled]} onPress={doAdd} activeOpacity={0.8}>
+        <Text style={[ms.addBtnText, isBlocked && ms.addBtnTextDisabled]}>
+          {isClosed ? '🔒 CLOSED' : 'ADD'}
+        </Text>
+        {!isClosed && (
+          <Text style={[ms.addBtnPlus, isBlocked && ms.addBtnTextDisabled]}>+</Text>
+        )}
       </TouchableOpacity>
     );
   }
@@ -175,7 +181,7 @@ function QtyControl({ item, restaurant, onCustomize, onBlockedAdd, variant = 'de
         <Text style={ms.stepIcon}>−</Text>
       </TouchableOpacity>
       <Text style={ms.stepCount}>{qty}</Text>
-      <TouchableOpacity style={ms.stepBtn} onPress={doAdd}>
+      <TouchableOpacity style={[ms.stepBtn, isBlocked && { opacity: 0.45 }]} onPress={doAdd}>
         <Text style={ms.stepIcon}>+</Text>
       </TouchableOpacity>
     </View>
@@ -295,7 +301,15 @@ export default function RestaurantMenuScreen({ restaurantId, highlightItemId, on
   const userLat = cart.deliveryAddress?.coordinates?.lat ?? cart.deliveryAddress?.lat;
   const userLng = cart.deliveryAddress?.coordinates?.lng ?? cart.deliveryAddress?.lng;
 
-  const notifyOutOfArea = useCallback(() => {
+  const notifyBlockedAdd = useCallback(() => {
+    if (restaurant?.isOpen === false) {
+      showToast({
+        type: 'warning',
+        title: 'Restaurant Closed',
+        body: 'This restaurant is currently closed. You can browse the menu, but ordering is paused until it reopens.',
+      });
+      return;
+    }
     showToast({
       type: 'warning',
       title: 'Out of Delivery Area',
@@ -303,7 +317,7 @@ export default function RestaurantMenuScreen({ restaurantId, highlightItemId, on
         restaurant?.serviceableMessage ||
         'This restaurant does not deliver to your selected address.',
     });
-  }, [restaurant?.serviceableMessage, showToast]);
+  }, [restaurant?.isOpen, restaurant?.serviceableMessage, showToast]);
 
   const [customizeItem, setCustomizeItem] = useState<CustomizableItem | null>(null);
 
@@ -438,7 +452,7 @@ export default function RestaurantMenuScreen({ restaurantId, highlightItemId, on
               item={item}
               restaurant={restaurant}
               onCustomize={() => setCustomizeItem(item as any)}
-              onBlockedAdd={notifyOutOfArea}
+              onBlockedAdd={notifyBlockedAdd}
             />
           ) : null
         }
@@ -519,7 +533,11 @@ export default function RestaurantMenuScreen({ restaurantId, highlightItemId, on
                 <View style={ms.promoBadge}>
                   <Text style={ms.promoBadgeText}>OPEN</Text>
                 </View>
-              ) : null}
+              ) : (
+                <View style={ms.closedStatusBadge}>
+                  <Text style={ms.closedStatusBadgeText}>CLOSED</Text>
+                </View>
+              )}
 
               {/* Restaurant name */}
               <Text style={ms.restaurantName} numberOfLines={2}>
@@ -564,6 +582,20 @@ export default function RestaurantMenuScreen({ restaurantId, highlightItemId, on
                 ) : null}
               </View>
 
+              {restaurant?.isOpen === false && (
+                <View style={ms.closedBanner}>
+                  <View style={ms.closedBannerIcon}>
+                    <Text style={{ fontSize: 16 }}>🔒</Text>
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={ms.closedBannerTitle}>Currently Closed · Browsing Only</Text>
+                    <Text style={ms.closedBannerMsg}>
+                      You can explore all menu items, but selecting items and placing orders is locked until the restaurant reopens.
+                    </Text>
+                  </View>
+                </View>
+              )}
+
               {restaurant?.isServiceable === false && (
                 <View style={ms.unserviceableBanner}>
                   <Text style={ms.unserviceableTitle}>Out of Delivery Area</Text>
@@ -592,7 +624,7 @@ export default function RestaurantMenuScreen({ restaurantId, highlightItemId, on
                         item={item}
                         restaurant={restaurant}
                         onCustomize={() => setCustomizeItem(item as any)}
-                        onBlockedAdd={notifyOutOfArea}
+                        onBlockedAdd={notifyBlockedAdd}
                       />
                     ) : null
                   }
@@ -655,8 +687,8 @@ export default function RestaurantMenuScreen({ restaurantId, highlightItemId, on
         restaurantName={restaurant?.name || ''}
         onConfirm={({ variantName, finalPrice, addons, addonTotal }) => {
           if (!customizeItem || !restaurant) return;
-          if (restaurant.isServiceable === false) {
-            notifyOutOfArea();
+          if (restaurant.isOpen === false || restaurant.isServiceable === false) {
+            notifyBlockedAdd();
             return;
           }
           addItem(restaurant._id, restaurant.name, {
@@ -897,6 +929,52 @@ const ms = StyleSheet.create({
   addBtnText: { color: '#F5A623', fontSize: 13, fontWeight: '800' },
   addBtnPlus: { color: '#F5A623', fontSize: 17, fontWeight: '800', lineHeight: 18 },
   addBtnTextDisabled: { color: '#9CA3AF' },
+  closedStatusBadge: {
+    alignSelf: 'flex-start',
+    backgroundColor: '#FEE2E2',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    marginBottom: 8,
+  },
+  closedStatusBadgeText: {
+    color: '#DC2626',
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 0.6,
+  },
+  closedBanner: {
+    marginTop: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: '#1C2434',
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(239,68,68,0.35)',
+  },
+  closedBannerIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: 'rgba(239,68,68,0.18)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  closedBannerTitle: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '800',
+    marginBottom: 2,
+  },
+  closedBannerMsg: {
+    color: '#CBD5E1',
+    fontSize: 11.5,
+    lineHeight: 16,
+    fontWeight: '500',
+  },
   unserviceableBanner: {
     marginTop: 12,
     backgroundColor: '#FEF2F2',

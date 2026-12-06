@@ -462,12 +462,14 @@ export function UserHomeTab({ idToken, userName, cartItemCount = 0, onOpenRestau
                         )}
                         {!isOpen && (
                           <View style={s.closedTag}>
-                            <Text style={s.closedTagText}>CLOSED</Text>
+                            <View style={s.closedPill}>
+                              <Text style={s.closedTagText}>CLOSED</Text>
+                            </View>
                           </View>
                         )}
                       </View>
                       <View style={s.nearInfo}>
-                        <Text style={s.nearName} numberOfLines={1}>{r.name}</Text>
+                        <Text style={[s.nearName, !isOpen && { color: '#6B7280' }]} numberOfLines={1}>{r.name}</Text>
                         <Text style={s.nearCuisine} numberOfLines={1}>{(r.cuisine ?? []).join(', ') || 'Restaurant'}</Text>
                         <View style={s.nearMeta}>
                           <StarIcon size={14} color="#F5A623" />
@@ -476,6 +478,9 @@ export function UserHomeTab({ idToken, userName, cartItemCount = 0, onOpenRestau
                           <Text style={{ color: '#D1D5DB', fontSize: 12 }}>|</Text>
                           <LocationPinIcon size={14} color="#1C2434" />
                           <Text style={s.nearDistance}>1.2km</Text>
+                          {!isOpen && (
+                            <Text style={s.closedViewHint}>· View menu</Text>
+                          )}
                         </View>
                       </View>
                     </TouchableOpacity>
@@ -840,11 +845,18 @@ const s = StyleSheet.create({
   closedTag: {
     position: 'absolute',
     top: 0, left: 0, right: 0, bottom: 0,
-    backgroundColor: 'rgba(0,0,0,0.6)',
+    backgroundColor: 'rgba(17,24,39,0.58)',
     justifyContent: 'center',
     alignItems: 'center',
   },
-  closedTagText: { color: '#EF4444', fontSize: 10, fontWeight: '900' },
+  closedPill: {
+    backgroundColor: '#EF4444',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  closedTagText: { color: '#FFFFFF', fontSize: 9, fontWeight: '900', letterSpacing: 0.6 },
+  closedViewHint: { color: '#EF4444', fontSize: 11, fontWeight: '700', marginLeft: 4 },
   nearInfo: { flex: 1 },
   nearName: { fontSize: 15, fontWeight: '800', color: '#1C2434', marginBottom: 2 },
   nearCuisine: { fontSize: 12, color: '#9CA3AF', marginBottom: 6 },

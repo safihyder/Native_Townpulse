@@ -63,14 +63,60 @@ export function RestaurantOrdersTab({ activeOrders, setActiveOrders, apiFetch }:
               </View>
 
               {order.items?.map((it: any, i: number) => (
-                <Text key={i} style={styles.orderItem}>{it.quantity}{'\u00D7'} {it.name} — {'\u20B9'}{it.itemTotal}</Text>
+                <View key={i} style={styles.orderItemBlock}>
+                  <Text style={styles.orderItem}>
+                    {it.quantity}{'\u00D7'} {it.name}
+                    {it.variantName ? ` (${it.variantName})` : ''} — {'\u20B9'}{it.itemTotal}
+                  </Text>
+                  {Array.isArray(it.addons) && it.addons.length > 0 && (
+                    <View style={styles.addonsList}>
+                      {it.addons.map((a: any, ai: number) => {
+                        const addonQty = a.quantity || 1;
+                        const addonPrice = typeof a.price === 'number' ? a.price * addonQty : null;
+                        return (
+                          <Text key={ai} style={styles.addonText}>
+                            + {addonQty > 1 ? `${addonQty}\u00D7 ` : ''}{a.name}
+                            {addonPrice !== null ? ` (\u20B9${addonPrice})` : ''}
+                          </Text>
+                        );
+                      })}
+                    </View>
+                  )}
+                </View>
               ))}
+
+              <View style={styles.metaRow}>
+                {!!order.fulfillment?.type && (
+                  <View style={styles.metaChip}>
+                    <Text style={styles.metaChipText}>{String(order.fulfillment.type).replace(/_/g, ' ')}</Text>
+                  </View>
+                )}
+                {!!order.payment?.mode && (
+                  <View style={styles.metaChip}>
+                    <Text style={styles.metaChipText}>
+                      {order.payment.mode}{order.payment.status ? ` · ${order.payment.status}` : ''}
+                    </Text>
+                  </View>
+                )}
+              </View>
+
+              {(order.notes || order.specialInstructions) ? (
+                <Text style={styles.notesText}>
+                  Note: {order.notes || order.specialInstructions}
+                </Text>
+              ) : null}
 
               <Text style={styles.orderTotal}>Total: {'\u20B9'}{order.pricing?.grandTotal}</Text>
 
-              {order.customer?.userId && (
+              {(order.customer?.userId || order.customer?.name || order.customer?.phone) && (
                 <Text style={styles.customerInfo}>
-                  {order.customer.userId.name || 'Customer'} · {order.customer.userId.phone || ''}
+                  {order.customer?.userId?.name || order.customer?.name || 'Customer'} · {order.customer?.userId?.phone || order.customer?.phone || ''}
+                </Text>
+              )}
+
+              {order.fulfillment?.type === 'DELIVERY' && order.fulfillment?.address && (
+                <Text style={styles.addressInfo} numberOfLines={2}>
+                  {[order.fulfillment.address.street, order.fulfillment.address.city].filter(Boolean).join(', ')}
                 </Text>
               )}
 
@@ -248,9 +294,17 @@ const styles = StyleSheet.create({
   orderId: { color: '#1C2434', fontSize: 14, fontWeight: '900' },
   statusBadge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 999 },
   statusBadgeText: { fontSize: 9, fontWeight: '800', color: '#1C2434', textTransform: 'uppercase', letterSpacing: 0.5 },
-  orderItem: { color: '#374151', fontSize: 13, lineHeight: 20 },
-  orderTotal: { color: '#1C2434', fontSize: 15, fontWeight: '800', marginTop: 6 },
-  customerInfo: { color: '#9CA3AF', fontSize: 12, marginTop: 4 },
+  orderItemBlock: { marginBottom: 4 },
+  orderItem: { color: '#374151', fontSize: 13, fontWeight: '600', lineHeight: 20 },
+  addonsList: { paddingLeft: 14, marginTop: 1 },
+  addonText: { color: '#6B7280', fontSize: 12, lineHeight: 17 },
+  metaRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 },
+  metaChip: { backgroundColor: '#F3F4F6', paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
+  metaChipText: { color: '#4B5563', fontSize: 10, fontWeight: '700', textTransform: 'uppercase' },
+  notesText: { color: '#B45309', backgroundColor: '#FFFBEB', fontSize: 12, fontWeight: '600', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, marginTop: 8 },
+  orderTotal: { color: '#1C2434', fontSize: 15, fontWeight: '800', marginTop: 8 },
+  customerInfo: { color: '#6B7280', fontSize: 12, marginTop: 4 },
+  addressInfo: { color: '#9CA3AF', fontSize: 11, marginTop: 2 },
   orderBtns: { flexDirection: 'row', gap: 8, marginTop: 12 },
   actionBtn: { flex: 1, paddingVertical: 12, borderRadius: 12, alignItems: 'center', justifyContent: 'center', minHeight: 44 },
   actionBtnText: { fontSize: 13, fontWeight: '800' },

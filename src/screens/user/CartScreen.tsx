@@ -99,6 +99,7 @@ export default function CartScreen({ idToken, user, onBack, onOrderPlaced, fulfi
   const [taxRate, setTaxRate]             = useState(0); // Fetched from backend
   const [deliveryFee, setDeliveryFee]     = useState(0); // Fetched from backend
   const [serviceabilityError, setServiceabilityError] = useState<string | null>(null);
+  const [restaurantClosedError, setRestaurantClosedError] = useState<string | null>(null);
 
   const deliveryLat = cart.deliveryAddress?.coordinates?.lat ?? cart.deliveryAddress?.lat;
   const deliveryLng = cart.deliveryAddress?.coordinates?.lng ?? cart.deliveryAddress?.lng;
@@ -116,6 +117,7 @@ export default function CartScreen({ idToken, user, onBack, onOrderPlaced, fulfi
     if (!cart.restaurantId) return;
     let cancelled = false;
     setServiceabilityError(null);
+    setRestaurantClosedError(null);
 
     const hasCoords = deliveryLat != null && deliveryLng != null;
     const coordQs = hasCoords
@@ -132,6 +134,11 @@ export default function CartScreen({ idToken, user, onBack, onOrderPlaced, fulfi
         const doc = json?.data ?? json;
         if (doc?.deliveryFee !== undefined) {
           setDeliveryFee(doc.deliveryFee);
+        }
+        if (doc?.isOpen === false) {
+          setRestaurantClosedError(
+            'This restaurant is currently closed and is not accepting orders right now.'
+          );
         }
         if (fulfillmentType === 'DELIVERY' && doc?.isServiceable === false) {
           setServiceabilityError(
@@ -211,6 +218,11 @@ export default function CartScreen({ idToken, user, onBack, onOrderPlaced, fulfi
 
     if (fulfillmentType === 'DELIVERY' && (!cart.deliveryAddress || (!cart.deliveryAddress.coordinates && !cart.deliveryAddress.lat))) {
       showToast({ type: 'warning', title: 'Address Required', body: 'Please go back to the Home screen and select your delivery location at the very top before placing an order.' });
+      return;
+    }
+
+    if (restaurantClosedError) {
+      showToast({ type: 'warning', title: 'Restaurant Closed', body: restaurantClosedError });
       return;
     }
 
@@ -413,6 +425,13 @@ export default function CartScreen({ idToken, user, onBack, onOrderPlaced, fulfi
           contentContainerStyle={{ paddingBottom: 120 }}
           ListHeaderComponent={
             <>
+              {restaurantClosedError && (
+                <View style={cs.closedWarningBanner}>
+                  <Text style={cs.closedWarningTitle}>🔒 Restaurant Currently Closed</Text>
+                  <Text style={cs.closedWarningMsg}>{restaurantClosedError}</Text>
+                </View>
+              )}
+
               {/* Delivery Address */}
               {fulfillmentType === 'DELIVERY' && (
                 <TouchableOpacity style={cs.deliverySection} onPress={() => setLocModalVisible(true)} activeOpacity={0.8}>
@@ -447,10 +466,13 @@ export default function CartScreen({ idToken, user, onBack, onOrderPlaced, fulfi
 
                 <View style={cs.itemInfo}>
                   <Text style={cs.itemName} numberOfLines={1}>{item.name}</Text>
-                  <Text style={cs.itemSubtext} numberOfLines={1}>
-                    {item.variantName ? item.variantName : ''}
-                    {item.addons && item.addons.length > 0 ? ` - ${item.addons.map(a => a.name).join(', ')}` : ''}
-                  </Text>
+                  {(() => {
+                    const addonText = item.addons && item.addons.length > 0
+                      ? item.addons.map(a => `${a.quantity > 1 ? `${a.quantity}x ` : ''}${a.name} (+₹${a.price * a.quantity})`).join(', ')
+                      : '';
+                    const sub = [item.variantName, addonText].filter(Boolean).join(' • ');
+                    return sub ? <Text style={cs.itemSubtext} numberOfLines={2}>{sub}</Text> : null;
+                  })()}
                 </View>
 
                 <View style={cs.priceAndQty}>
@@ -562,11 +584,15 @@ export default function CartScreen({ idToken, user, onBack, onOrderPlaced, fulfi
           </View>
 
           <PressableScale
-            style={[cs.orderBtn, (loading || (fulfillmentType === 'DELIVERY' && !!serviceabilityError)) && { backgroundColor: '#E8D88A', opacity: 0.7 }]}
+            style={[cs.orderBtn, (loading || !!restaurantClosedError || (fulfillmentType === 'DELIVERY' && !!serviceabilityError)) && { backgroundColor: '#E8D88A', opacity: 0.7 }]}
             onPress={handlePlaceOrder}
-            disabled={loading || (fulfillmentType === 'DELIVERY' && !!serviceabilityError)}
+            disabled={loading || !!restaurantClosedError || (fulfillmentType === 'DELIVERY' && !!serviceabilityError)}
           >
-            {loading ? <ActivityIndicator color="#111" /> : <Text style={cs.orderBtnText}>Order  •  ₹{total}</Text>}
+            {loading ? <ActivityIndicator color="#111" /> : (
+              <Text style={cs.orderBtnText}>
+                {restaurantClosedError ? 'Restaurant Closed' : `Order  •  ₹${total}`}
+              </Text>
+            )}
           </PressableScale>
         </View>
 
@@ -733,6 +759,20 @@ const cs = StyleSheet.create({
   payPillActive: { backgroundColor: '#DBEAFE', borderWidth: 1, borderColor: '#3B82F6' },
   payPillText: { fontSize: 14, fontWeight: '600', color: '#60A5FA' },
   payPillTextActive: { color: '#2563EB' },
+
+  closedWarningBanner: {
+    marginHorizontal: 16,
+    marginTop: 12,
+    marginBottom: 4,
+    backgroundColor: '#1C2434',
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(239,68,68,0.4)',
+  },
+  closedWarningTitle: { color: '#FFFFFF', fontSize: 13, fontWeight: '800', marginBottom: 3 },
+  closedWarningMsg: { color: '#CBD5E1', fontSize: 12, lineHeight: 17 },
 
   orderBtn: {
     backgroundColor: '#FBC02D', borderRadius: 12, paddingVertical: 16,

@@ -17,7 +17,7 @@ import {
 import type { SelectedAddon } from '../../context/CartContext';
 
 // ── Types (mirrors Item model) ─────────────────────────────────────────────────
-export interface AddonDef  { name: string; price: number; maxQuantity?: number; }
+export interface AddonDef { name: string; price: number; maxQuantity?: number; }
 export interface VariantDef { name: string; price: number; isDefault?: boolean; addOns?: AddonDef[]; }
 
 export interface CustomizableItem {
@@ -91,7 +91,7 @@ export default function CustomizeSheet({ item, restaurantId, restaurantName, onC
 
   if (!item) return null;
 
-  const variant      = item.variants?.[selVariant];
+  const variant = item.variants?.[selVariant];
   const variantPrice = variant?.price ?? item.price;
   // Merge global addons + variant-specific addons (deduplicate by name)
   const allAddons: AddonDef[] = [
@@ -112,7 +112,7 @@ export default function CustomizeSheet({ item, restaurantId, restaurantName, onC
   const handleConfirm = () => {
     onConfirm({
       variantName: variant?.name,
-      finalPrice: variantPrice,
+      finalPrice,
       addons: selectedAddons,
       addonTotal,
     });
@@ -125,29 +125,29 @@ export default function CustomizeSheet({ item, restaurantId, restaurantName, onC
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
       <TouchableOpacity style={st.overlay} activeOpacity={1} onPress={onClose}>
         <Animated.View style={[st.sheet, { transform: [{ translateY: slideAnim }] }]}>
-              {/* Hero Image Section */}
-              <View style={st.heroBg}>
-                <TouchableOpacity style={st.backBtnHero} onPress={onClose} activeOpacity={0.8}>
-                  <Text style={st.backBtnText}>‹</Text>
-                </TouchableOpacity>
-                {item.images && item.images.length > 0 ? (
-                  <Image source={{ uri: item.images[0] }} style={st.heroImg} resizeMode="cover" />
-                ) : (
-                  <View style={st.heroImgPlaceholder}>
-                    <Text style={{ fontSize: 60 }}>🍽️</Text>
-                  </View>
-                )}
+          {/* Hero Image Section */}
+          <View style={st.heroBg}>
+            <TouchableOpacity style={st.backBtnHero} onPress={onClose} activeOpacity={0.8}>
+              <Text style={st.backBtnText}>‹</Text>
+            </TouchableOpacity>
+            {item.images && item.images.length > 0 ? (
+              <Image source={{ uri: item.images[0] }} style={st.heroImg} resizeMode="cover" />
+            ) : (
+              <View style={st.heroImgPlaceholder}>
+                <Text style={{ fontSize: 60 }}>🍽️</Text>
               </View>
+            )}
+          </View>
 
-              {/* White Sheet Content */}
-              <View style={st.sheetContent}>
-                {/* Header */}
-                <View style={st.header}>
-                  <Text style={st.headerTitle}>Add new</Text>
-                  <TouchableOpacity onPress={onClose} style={st.closeBtn}>
-                    <Text style={st.closeBtnText}>×</Text>
-                  </TouchableOpacity>
-                </View>
+          {/* White Sheet Content */}
+          <View style={st.sheetContent}>
+            {/* Header */}
+            <View style={st.header}>
+              <Text style={st.headerTitle}>Add new</Text>
+              <TouchableOpacity onPress={onClose} style={st.closeBtn}>
+                <Text style={st.closeBtnText}>×</Text>
+              </TouchableOpacity>
+            </View>
 
             <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 420 }}>
 
@@ -212,7 +212,7 @@ export default function CustomizeSheet({ item, restaurantId, restaurantName, onC
 
 // ── Styles ─────────────────────────────────────────────────────────────────────
 const st = StyleSheet.create({
-  overlay:  { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
+  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
   sheet: {
     backgroundColor: 'transparent',
     paddingTop: 40,
@@ -225,16 +225,16 @@ const st = StyleSheet.create({
   },
   heroImg: { width: '100%', height: '100%', position: 'absolute' },
   heroImgPlaceholder: { width: '100%', height: '100%', justifyContent: 'center', alignItems: 'center' },
-  backBtnHero: { 
-    position: 'absolute', top: 20, left: 16, 
-    width: 36, height: 36, borderRadius: 18, 
+  backBtnHero: {
+    position: 'absolute', top: 20, left: 16,
+    width: 36, height: 36, borderRadius: 18,
     backgroundColor: 'rgba(255,255,255,0.9)',
     justifyContent: 'center', alignItems: 'center',
     zIndex: 10,
     shadowColor: '#000', shadowOpacity: 0.1, shadowRadius: 4, elevation: 2,
   },
   backBtnText: { fontSize: 26, color: '#111', fontWeight: '600', lineHeight: 28, marginLeft: -2, marginTop: -2 },
-  
+
   sheetContent: {
     backgroundColor: '#FFF',
     borderTopLeftRadius: 24, borderTopRightRadius: 24,
