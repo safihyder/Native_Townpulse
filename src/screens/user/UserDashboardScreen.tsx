@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { BackHandler, StyleSheet, View } from 'react-native';
 import type { SyncedTownPulseSession } from '../../services/backendAuth';
 import { UserHomeTab } from './UserHomeTab';
 import RestaurantMenuScreen from './RestaurantMenuScreen';
@@ -10,6 +10,7 @@ import OrderReviewScreen from './OrderReviewScreen';
 import ProfileTab from './ProfileTab';
 import ApplicationFormScreen from './ApplicationFormScreen';
 import { CartProvider, useCart } from '../../context/CartContext';
+import { useToast } from '../../context/ToastContext';
 
 type Props = {
   session: SyncedTownPulseSession;
@@ -21,28 +22,74 @@ type Screen = 'home' | 'menu' | 'cart' | 'tracking' | 'review' | 'apply' | 'orde
 
 // ── Inner component (has access to CartContext) ────────────────────────────────
 function DashboardInner({ session, onSignOut, onSessionUpdate }: Props) {
-  const [screen, setScreen] = useState<Screen>('home');
+  const [screenStack, setScreenStack] = useState<Screen[]>(['home']);
+  const screen = screenStack[screenStack.length - 1];
   const [selectedRestaurantId, setSelected] = useState<string>('');
   const [highlightedItemId, setHighlightedItemId] = useState<string>('');
   const [trackingOrder, setTrackingOrder] = useState<any>(null);
+  const [ratedOrderIds, setRatedOrderIds] = useState<string[]>([]);
+  const lastBackPressRef = useRef(0);
 
   const { idToken, user } = session;
   const { itemCount } = useCart();
+  const { showToast } = useToast();
+
+  const navigateTo = useCallback((next: Screen) => {
+    setScreenStack(prev => (prev[prev.length - 1] === next ? prev : [...prev, next]));
+  }, []);
+
+  const resetTo = useCallback((next: Screen) => {
+    setScreenStack(next === 'home' ? ['home'] : ['home', next]);
+  }, []);
+
+  const goBack = useCallback(() => {
+    setScreenStack(prev => {
+      const current = prev[prev.length - 1];
+      if (current === 'tracking' || current === 'review') {
+        setTrackingOrder(null);
+      }
+      if (current === 'menu') {
+        setHighlightedItemId('');
+      }
+      return prev.length > 1 ? prev.slice(0, -1) : ['home'];
+    });
+  }, []);
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (screenStack.length > 1) {
+        goBack();
+        return true;
+      }
+      const now = Date.now();
+      if (now - lastBackPressRef.current < 2000) {
+        return false;
+      }
+      lastBackPressRef.current = now;
+      showToast({
+        type: 'info',
+        title: 'Exit App',
+        body: 'Press back again to exit',
+      });
+      return true;
+    });
+    return () => sub.remove();
+  }, [screenStack.length, goBack, showToast]);
 
   const openRestaurant = (id: string, itemId?: string) => {
     setSelected(id);
     setHighlightedItemId(itemId || '');
-    setScreen('menu');
+    navigateTo('menu');
   };
 
   const openTracking = (order: any) => {
     setTrackingOrder(order);
-    setScreen('tracking');
+    navigateTo('tracking');
   };
 
   const openReview = (order: any) => {
     setTrackingOrder(order);
-    setScreen('review');
+    navigateTo('review');
   };
 
   // Full-screen overlays
@@ -51,8 +98,10 @@ function DashboardInner({ session, onSignOut, onSessionUpdate }: Props) {
       <RestaurantMenuScreen
         restaurantId={selectedRestaurantId}
         highlightItemId={highlightedItemId}
-        onBack={() => { setScreen('home'); setHighlightedItemId(''); }}
-        onOpenCart={() => setScreen('cart')}
+        idToken={idToken}
+        currentUser={{ id: user.id, name: user.name, email: user.email }}
+        onBack={goBack}
+        onOpenCart={() => navigateTo('cart')}
       />
     );
   }
@@ -61,8 +110,8 @@ function DashboardInner({ session, onSignOut, onSessionUpdate }: Props) {
       <CartScreen
         idToken={idToken}
         user={user}
-        onBack={() => setScreen('home')}
-        onOrderPlaced={() => { setScreen('orders'); }}
+        onBack={goBack}
+        onOrderPlaced={() => { resetTo('orders'); }}
       />
     );
   }
@@ -71,7 +120,7 @@ function DashboardInner({ session, onSignOut, onSessionUpdate }: Props) {
       <OrderTrackingScreen
         order={trackingOrder}
         idToken={idToken}
-        onBack={() => { setTrackingOrder(null); setScreen('orders'); }}
+        onBack={goBack}
       />
     );
   }
@@ -80,7 +129,8 @@ function DashboardInner({ session, onSignOut, onSessionUpdate }: Props) {
       <OrderReviewScreen
         order={trackingOrder}
         idToken={idToken}
-        onClose={() => { setTrackingOrder(null); setScreen('orders'); }}
+        onSubmitted={oid => setRatedOrderIds(prev => (prev.includes(oid) ? prev : [...prev, oid]))}
+        onClose={goBack}
       />
     );
   }
@@ -88,7 +138,7 @@ function DashboardInner({ session, onSignOut, onSessionUpdate }: Props) {
     return (
       <ApplicationFormScreen
         idToken={idToken}
-        onBack={() => setScreen('home')}
+        onBack={goBack}
       />
     );
   }
@@ -102,18 +152,19 @@ function DashboardInner({ session, onSignOut, onSessionUpdate }: Props) {
             userName={user.name ?? 'there'}
             cartItemCount={itemCount}
             onOpenRestaurant={openRestaurant}
-            onOpenCart={() => setScreen('cart')}
-            onOpenProfile={() => setScreen('profile')}
-            onOpenOrders={() => setScreen('orders')}
+            onOpenCart={() => navigateTo('cart')}
+            onOpenProfile={() => navigateTo('profile')}
+            onOpenOrders={() => navigateTo('orders')}
             onOpenTracking={openTracking}
           />
         )}
         {screen === 'orders' && (
           <OrdersTab
             idToken={idToken}
+            ratedOrderIds={ratedOrderIds}
             onOpenTracking={openTracking}
             onOpenReview={openReview}
-            onBack={() => setScreen('profile')}
+            onBack={goBack}
           />
         )}
         {screen === 'profile' && (
@@ -121,9 +172,9 @@ function DashboardInner({ session, onSignOut, onSessionUpdate }: Props) {
             session={session}
             onSignOut={onSignOut}
             onSessionUpdate={onSessionUpdate || (() => {})}
-            onApplyPress={() => setScreen('apply')}
-            onOpenOrders={() => setScreen('orders')}
-            onBackToHome={() => setScreen('home')}
+            onApplyPress={() => navigateTo('apply')}
+            onOpenOrders={() => navigateTo('orders')}
+            onBackToHome={() => resetTo('home')}
           />
         )}
       </View>

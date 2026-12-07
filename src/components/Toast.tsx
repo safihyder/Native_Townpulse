@@ -25,47 +25,38 @@ type ToastItemProps = {
   index: number;
 };
 
-const TOAST_COLORS: Record<ToastType, { bg: string; border: string; icon: string; text: string }> = {
+const TOAST_ACCENTS: Record<ToastType, { accent: string; badgeBg: string; icon: string }> = {
   error: {
-    bg: '#FEF2F2',
-    border: '#FECACA',
-    icon: 'ℹ',
-    text: '#991B1B',
+    accent: theme.colors.brandPrimary,
+    badgeBg: 'rgba(225, 29, 72, 0.2)',
+    icon: '!',
   },
   success: {
-    bg: '#F0FDF4',
-    border: '#BBF7D0',
+    accent: '#22C55E',
+    badgeBg: 'rgba(34, 197, 94, 0.2)',
     icon: '✓',
-    text: '#166534',
   },
   warning: {
-    bg: '#FFFBEB',
-    border: '#FDE68A',
-    icon: '⚠',
-    text: '#92400E',
+    accent: '#F59E0B',
+    badgeBg: 'rgba(245, 158, 11, 0.2)',
+    icon: '!',
   },
   info: {
-    bg: '#FFFDF5',
-    border: '#FDE68A',
-    icon: 'ℹ',
-    text: '#78641B',
+    accent: theme.colors.brandRedLight,
+    badgeBg: 'rgba(251, 113, 133, 0.2)',
+    icon: 'i',
   },
-};
-
-const ICON_BG: Record<ToastType, string> = {
-  error: '#FEE2E2',
-  success: '#DCFCE7',
-  warning: '#FEF3C7',
-  info: '#FEF9E7',
 };
 
 function ToastItem({ toast, onDismiss, index }: ToastItemProps) {
   const translateY = useRef(new Animated.Value(-120)).current;
   const opacity = useRef(new Animated.Value(0)).current;
-  const colors = TOAST_COLORS[toast.type];
-  const autoDismiss = toast.autoDismissMs !== null
-    ? (toast.autoDismissMs ?? (toast.type === 'error' ? null : toast.type === 'warning' ? 4000 : 3000))
-    : null;
+  const palette = TOAST_ACCENTS[toast.type];
+  const autoDismiss =
+    toast.autoDismissMs !== null
+      ? (toast.autoDismissMs ??
+        (toast.type === 'error' ? 4500 : toast.type === 'warning' ? 4000 : 3000))
+      : null;
 
   useEffect(() => {
     Animated.parallel([
@@ -108,25 +99,25 @@ function ToastItem({ toast, onDismiss, index }: ToastItemProps) {
       style={[
         styles.toast,
         {
-          backgroundColor: colors.bg,
-          borderColor: colors.border,
           transform: [{ translateY }],
           opacity,
           marginTop: index > 0 ? 8 : 0,
         },
       ]}>
+      <View style={[styles.accentBar, { backgroundColor: palette.accent }]} />
+
       {/* Icon */}
-      <View style={[styles.iconWrap, { backgroundColor: ICON_BG[toast.type] }]}>
-        <Text style={[styles.iconText, { color: colors.text }]}>{colors.icon}</Text>
+      <View style={[styles.iconWrap, { backgroundColor: palette.badgeBg }]}>
+        <Text style={[styles.iconText, { color: palette.accent }]}>{palette.icon}</Text>
       </View>
 
       {/* Content */}
       <View style={styles.content}>
-        <Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>
+        <Text style={styles.title} numberOfLines={1} ellipsizeMode="tail">
           {toast.title}
         </Text>
         {toast.body ? (
-          <Text style={[styles.body, { color: colors.text }]} numberOfLines={3}>
+          <Text style={styles.body} numberOfLines={2} ellipsizeMode="tail">
             {toast.body}
           </Text>
         ) : null}
@@ -137,7 +128,7 @@ function ToastItem({ toast, onDismiss, index }: ToastItemProps) {
         onPress={handleDismiss}
         hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
         style={styles.dismissBtn}>
-        <Text style={[styles.dismissText, { color: colors.text }]}>✕</Text>
+        <Text style={styles.dismissText}>✕</Text>
       </TouchableOpacity>
     </Animated.View>
   );
@@ -175,47 +166,63 @@ const styles = StyleSheet.create({
   toast: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 14,
-    paddingHorizontal: 14,
+    backgroundColor: theme.colors.dark,
+    paddingVertical: 11,
+    paddingHorizontal: 13,
     borderRadius: 16,
     borderWidth: 1,
-    ...theme.shadow.card,
-    elevation: 8,
+    borderColor: theme.colors.darkElevated,
+    overflow: 'hidden',
+    ...theme.shadow.heavy,
+    elevation: 10,
+  },
+  accentBar: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+    width: 3.5,
   },
   iconWrap: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 32,
+    height: 32,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 12,
+    marginRight: 11,
   },
   iconText: {
-    fontSize: 16,
-    fontWeight: '700',
+    fontSize: 15,
+    fontWeight: '900',
   },
   content: {
     flex: 1,
     marginRight: 8,
   },
   title: {
-    fontSize: 15,
-    fontWeight: '700',
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#FFFFFF',
     letterSpacing: 0.1,
   },
   body: {
-    fontSize: 13,
-    fontWeight: '400',
+    fontSize: 12.5,
+    fontWeight: '500',
+    color: '#D4D4D8',
     marginTop: 2,
-    opacity: 0.85,
-    lineHeight: 18,
+    lineHeight: 17,
   },
   dismissBtn: {
-    padding: 4,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: theme.colors.darkElevated,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   dismissText: {
-    fontSize: 16,
-    fontWeight: '600',
-    opacity: 0.6,
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#A1A1AA',
   },
 });

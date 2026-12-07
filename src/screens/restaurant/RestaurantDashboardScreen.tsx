@@ -1,5 +1,15 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { ActivityIndicator, Image, StyleSheet, Text, TouchableOpacity, View, Vibration } from 'react-native';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  BackHandler,
+  Image,
+  StatusBar,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  Vibration,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { SafeTopSpacer } from '../../components/SafeTopSpacer';
 import type { SyncedTownPulseSession } from '../../services/backendAuth';
@@ -7,6 +17,7 @@ import { getFreshFirebaseIdToken } from '../../services/firebaseAuth';
 import { appConfig } from '../../config/appConfig';
 import { useRestaurantSocket } from '../../hooks/useRestaurantSocket';
 import { useToast } from '../../context/ToastContext';
+import { theme } from '../../theme/tokens';
 
 import { RestaurantAnalyticsTab } from './RestaurantAnalyticsTab';
 import { RestaurantMenuTab } from './RestaurantMenuTab';
@@ -48,6 +59,28 @@ export function RestaurantDashboardScreen({ currentStepLabel, onSignOut, session
   const [infoMenuOpen, setInfoMenuOpen] = useState(false);
   const [modalVisible, setModalVisible] = useState(false);
   const [modalInitialTab, setModalInitialTab] = useState<'history' | 'reviews'>('history');
+  const lastBackPressRef = useRef(0);
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (infoMenuOpen) {
+        setInfoMenuOpen(false);
+        return true;
+      }
+      if (activeTab !== 'analytics') {
+        setActiveTab('analytics');
+        return true;
+      }
+      const now = Date.now();
+      if (now - lastBackPressRef.current < 2000) {
+        return false;
+      }
+      lastBackPressRef.current = now;
+      showToast({ type: 'info', title: 'Exit App', body: 'Press back again to exit' });
+      return true;
+    });
+    return () => sub.remove();
+  }, [activeTab, infoMenuOpen, showToast]);
 
   // WebSocket
   const { statusMap, onNewOrder, onRestaurantUpdate } = useRestaurantSocket();
@@ -196,7 +229,7 @@ export function RestaurantDashboardScreen({ currentStepLabel, onSignOut, session
     if (tokenLoading || !token || isBusy) {
       return (
         <View style={styles.loading}>
-          <ActivityIndicator size="large" color="#F5A623" />
+          <ActivityIndicator size="large" color={theme.colors.brandPrimary} />
           <Text style={styles.loadingText}>Loading Dashboard...</Text>
         </View>
       );
@@ -237,61 +270,83 @@ export function RestaurantDashboardScreen({ currentStepLabel, onSignOut, session
 
   return (
     <SafeAreaView edges={['bottom']} style={styles.root}>
+      <StatusBar barStyle="dark-content" backgroundColor={theme.colors.white} />
       <SafeTopSpacer />
-      {/* Top Bar */}
+      {/* Clean Light Header (matching UserHomeTab) */}
       <View style={styles.topBar}>
-        <Image
-          source={require('../../assets/images/townpulse_logo.png')}
-          style={styles.brandLogo}
-          resizeMode="contain"
-        />
-        <Text style={styles.brandName} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>TownPulse</Text>
-        <View style={styles.brandBadge}>
-          <Text style={styles.brandSub}>Restaurant</Text>
+        <View style={styles.headerLeft}>
+          <Image
+            source={require('../../../assets/images/logo.png')}
+            style={styles.brandLogo}
+            resizeMode="contain"
+          />
+          <View style={styles.headerBrandCol}>
+            <Text style={styles.partnerLabel}>PARTNER KITCHEN</Text>
+            <Text style={styles.brandName} numberOfLines={1}>
+              {restaurant?.name || 'TownPulse Kitchen'}
+            </Text>
+          </View>
         </View>
-        <View style={{ flex: 1 }} />
 
-        {/* Info Menu Toggle */}
-        <View style={{ position: 'relative', zIndex: 50, marginRight: 8 }}>
-          <TouchableOpacity 
-            style={styles.infoBtn}
-            onPress={() => setInfoMenuOpen(!infoMenuOpen)}
+        <View style={styles.headerRight}>
+          <View
+            style={[
+              styles.statusPill,
+              isRestaurantOpen ? styles.statusPillOpen : styles.statusPillClosed,
+            ]}
           >
-            <InfoIcon size={24} color="#1C2434" />
-          </TouchableOpacity>
+            <View
+              style={[
+                styles.statusDot,
+                { backgroundColor: isRestaurantOpen ? '#16A34A' : theme.colors.brandPrimary },
+              ]}
+            />
+            <Text
+              style={[
+                styles.statusText,
+                { color: isRestaurantOpen ? '#16A34A' : theme.colors.brandPrimary },
+              ]}
+            >
+              {isRestaurantOpen ? 'OPEN' : 'CLOSED'}
+            </Text>
+          </View>
 
-          {infoMenuOpen && (
-            <View style={styles.infoDropdown}>
-              <TouchableOpacity 
-                style={styles.dropdownItem}
-                onPress={() => {
-                  setInfoMenuOpen(false);
-                  setModalInitialTab('reviews');
-                  setModalVisible(true);
-                }}
-              >
-                <Text style={styles.dropdownText}>Reviews</Text>
-              </TouchableOpacity>
-              <View style={styles.dropdownDivider} />
-              <TouchableOpacity 
-                style={styles.dropdownItem}
-                onPress={() => {
-                  setInfoMenuOpen(false);
-                  setModalInitialTab('history');
-                  setModalVisible(true);
-                }}
-              >
-                <Text style={styles.dropdownText}>Order History</Text>
-              </TouchableOpacity>
-            </View>
-          )}
-        </View>
+          {/* Info Menu Toggle */}
+          <View style={{ position: 'relative', zIndex: 50 }}>
+            <TouchableOpacity
+              style={styles.infoBtn}
+              onPress={() => setInfoMenuOpen(!infoMenuOpen)}
+              activeOpacity={0.75}
+            >
+              <InfoIcon size={20} color={theme.colors.brandPrimary} />
+            </TouchableOpacity>
 
-        <View style={[styles.statusPill, { backgroundColor: isRestaurantOpen ? '#ECFDF5' : '#FEF2F2' }]}>
-          <View style={[styles.statusDot, { backgroundColor: isRestaurantOpen ? '#22C55E' : '#EF4444' }]} />
-          <Text style={[styles.statusText, { color: isRestaurantOpen ? '#15803D' : '#EF4444' }]}>
-            {isRestaurantOpen ? 'OPEN' : 'CLOSED'}
-          </Text>
+            {infoMenuOpen && (
+              <View style={styles.infoDropdown}>
+                <TouchableOpacity
+                  style={styles.dropdownItem}
+                  onPress={() => {
+                    setInfoMenuOpen(false);
+                    setModalInitialTab('reviews');
+                    setModalVisible(true);
+                  }}
+                >
+                  <Text style={styles.dropdownText}>Reviews</Text>
+                </TouchableOpacity>
+                <View style={styles.dropdownDivider} />
+                <TouchableOpacity
+                  style={styles.dropdownItem}
+                  onPress={() => {
+                    setInfoMenuOpen(false);
+                    setModalInitialTab('history');
+                    setModalVisible(true);
+                  }}
+                >
+                  <Text style={styles.dropdownText}>Order History</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+          </View>
         </View>
       </View>
 
@@ -318,7 +373,7 @@ export function RestaurantDashboardScreen({ currentStepLabel, onSignOut, session
               style={styles.navItem}
               onPress={() => setActiveTab(tab.key)}>
               <View style={[styles.navIcon, active && styles.navIconActive]}>
-                {tab.icon(active ? '#F5A623' : '#6B7280')}
+                {tab.icon(active ? theme.colors.brandPrimary : theme.colors.ink500)}
                 {badgeCount > 0 && (
                   <View style={styles.badge}>
                     <Text style={styles.badgeText}>{badgeCount}</Text>
@@ -336,102 +391,110 @@ export function RestaurantDashboardScreen({ currentStepLabel, onSignOut, session
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#F7F8FA' },
+  root: { flex: 1, backgroundColor: theme.colors.brandCanvasDark },
   topBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    backgroundColor: '#FFFFFF',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    backgroundColor: theme.colors.white,
     borderBottomWidth: 1,
-    borderBottomColor: '#F3F4F6',
-    gap: 6,
+    borderBottomColor: theme.colors.lineLight,
+    gap: 10,
   },
-  brandLogo: { width: 30, height: 30, borderRadius: 8 },
-  brandName: { color: '#1C2434', fontSize: 17, fontWeight: '900', letterSpacing: 0.2, flexShrink: 1 },
-  brandBadge: {
-    backgroundColor: '#FFF7ED',
-    paddingHorizontal: 6,
-    paddingVertical: 3,
-    borderRadius: 6,
+  headerLeft: { flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 },
+  brandLogo: { width: 42, height: 42 },
+  headerBrandCol: { flex: 1 },
+  partnerLabel: {
+    fontSize: 9.5,
+    fontWeight: '800',
+    color: theme.colors.brandPrimary,
+    letterSpacing: 0.7,
   },
-  brandSub: { color: '#F5A623', fontSize: 10.5, fontWeight: '700' },
+  brandName: {
+    color: theme.colors.ink900,
+    fontSize: 15,
+    fontWeight: '800',
+    marginTop: 1,
+  },
+  headerRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   infoBtn: {
-    padding: 4,
-    borderRadius: 20,
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: theme.colors.brandPrimarySoft,
+    borderWidth: 1,
+    borderColor: theme.colors.brandRedBorder,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   infoDropdown: {
     position: 'absolute',
-    top: 36,
+    top: 44,
     right: 0,
-    backgroundColor: '#FFFFFF',
-    borderRadius: 8,
-    width: 140,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.1,
-    shadowRadius: 12,
+    backgroundColor: theme.colors.white,
+    borderRadius: 14,
+    width: 150,
+    ...theme.shadow.card,
     elevation: 10,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
+    borderColor: theme.colors.lineLight,
+    overflow: 'hidden',
   },
-  dropdownItem: {
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-  },
-  dropdownDivider: {
-    height: 1,
-    backgroundColor: '#F3F4F6',
-  },
-  dropdownText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#374151',
-  },
+  dropdownItem: { paddingVertical: 12, paddingHorizontal: 14 },
+  dropdownDivider: { height: 1, backgroundColor: theme.colors.lineLight },
+  dropdownText: { fontSize: 13.5, fontWeight: '700', color: theme.colors.ink900 },
   statusPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
     borderRadius: 999,
     flexShrink: 0,
   },
+  statusPillOpen: { backgroundColor: '#DCFCE7' },
+  statusPillClosed: {
+    backgroundColor: theme.colors.brandPrimarySoft,
+    borderWidth: 1,
+    borderColor: theme.colors.brandRedBorder,
+  },
   statusDot: { width: 7, height: 7, borderRadius: 4 },
-  statusText: { fontSize: 10, fontWeight: '800', letterSpacing: 0.5 },
+  statusText: { fontSize: 10.5, fontWeight: '900', letterSpacing: 0.5 },
   content: { flex: 1 },
   loading: { flex: 1, justifyContent: 'center', alignItems: 'center', gap: 12 },
-  loadingText: { color: '#9CA3AF', fontSize: 15 },
+  loadingText: { color: theme.colors.ink500, fontSize: 14.5, fontWeight: '600' },
   bottomNav: {
     flexDirection: 'row',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: theme.colors.white,
     borderTopWidth: 1,
-    borderTopColor: '#F3F4F6',
+    borderTopColor: theme.colors.lineLight,
     paddingBottom: 8,
-    elevation: 20,
+    elevation: 16,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: -4 },
-    shadowOpacity: 0.05,
+    shadowOpacity: 0.06,
     shadowRadius: 12,
   },
   navItem: { flex: 1, alignItems: 'center', paddingTop: 10, position: 'relative' },
   navIcon: { alignItems: 'center', justifyContent: 'center', height: 24, position: 'relative' },
   navIconActive: {},
-  navLabel: { fontSize: 10, color: '#9CA3AF', fontWeight: '600', marginTop: 2 },
-  navLabelActive: { color: '#F5A623', fontWeight: '700' },
+  navLabel: { fontSize: 10.5, color: theme.colors.ink500, fontWeight: '600', marginTop: 3 },
+  navLabelActive: { color: theme.colors.brandPrimary, fontWeight: '800' },
   navDot: {
     position: 'absolute',
     bottom: 0,
-    width: 4,
-    height: 4,
+    width: 16,
+    height: 3,
     borderRadius: 2,
-    backgroundColor: '#F5A623',
+    backgroundColor: theme.colors.brandPrimary,
   },
   badge: {
     position: 'absolute',
     top: -6,
     right: -10,
-    backgroundColor: '#EF4444',
+    backgroundColor: theme.colors.brandPrimary,
     borderRadius: 10,
     minWidth: 16,
     height: 16,

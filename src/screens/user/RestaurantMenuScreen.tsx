@@ -27,6 +27,7 @@ import { useRestaurantSocket } from '../../hooks/useRestaurantSocket';
 import { theme } from '../../theme/tokens';
 import CustomizeSheet, { CustomizableItem } from './CustomizeSheet';
 import {
+  ChevronLeftIcon,
   ClockIcon,
   InfoIcon,
   LocationPinIcon,
@@ -84,6 +85,8 @@ interface Restaurant {
 interface Props {
   restaurantId: string;
   highlightItemId?: string;
+  idToken?: string;
+  currentUser?: { id?: string; name?: string; email?: string };
   onBack: () => void;
   onOpenCart: () => void;
 }
@@ -294,7 +297,14 @@ function MenuGridCard({
 }
 
 // ── Main Screen ────────────────────────────────────────────────────────────────
-export default function RestaurantMenuScreen({ restaurantId, highlightItemId, onBack, onOpenCart }: Props) {
+export default function RestaurantMenuScreen({
+  restaurantId,
+  highlightItemId,
+  idToken,
+  currentUser,
+  onBack,
+  onOpenCart,
+}: Props) {
   const [restaurant, setRestaurant] = useState<Restaurant | null>(null);
   const [sections, setSections] = useState<{ title: string; data: MenuItem[] }[]>([]);
   const [bestSellers, setBestSellers] = useState<MenuItem[]>([]);
@@ -303,6 +313,11 @@ export default function RestaurantMenuScreen({ restaurantId, highlightItemId, on
   const [activeCategory, setActive] = useState('');
   const [activeBannerIdx, setActiveBannerIdx] = useState(0);
   const [infoVisible, setInfoVisible] = useState(false);
+  const [infoInitialTab, setInfoInitialTab] = useState<'info' | 'comment'>('info');
+  const openInfoModal = useCallback((tab: 'info' | 'comment') => {
+    setInfoInitialTab(tab);
+    setInfoVisible(true);
+  }, []);
   const [menuQuery, setMenuQuery] = useState('');
   const [vegOnly, setVegOnly] = useState(false);
 
@@ -493,9 +508,9 @@ export default function RestaurantMenuScreen({ restaurantId, highlightItemId, on
         {/* ── Hero Banner ──────────────────────────────────────────────── */}
         <View style={ms.heroBanner}>
           <TouchableOpacity style={ms.backBtn} onPress={onBack} activeOpacity={0.85}>
-            <Text style={ms.backIcon}>‹</Text>
+            <ChevronLeftIcon size={20} color={theme.colors.ink900} />
           </TouchableOpacity>
-          <TouchableOpacity style={ms.infoBtn} onPress={() => setInfoVisible(true)} activeOpacity={0.85}>
+          <TouchableOpacity style={ms.infoBtn} onPress={() => openInfoModal('info')} activeOpacity={0.85}>
             <InfoIcon size={20} color={theme.colors.ink900} />
           </TouchableOpacity>
 
@@ -559,7 +574,7 @@ export default function RestaurantMenuScreen({ restaurantId, highlightItemId, on
                     <Text style={ms.closedStatusBadgeText}>CLOSED</Text>
                   </View>
                 )}
-                <TouchableOpacity onPress={() => setInfoVisible(true)} activeOpacity={0.75}>
+                <TouchableOpacity onPress={() => openInfoModal('info')} activeOpacity={0.75}>
                   <Text style={ms.moreInfoLink}>Info & Reviews ›</Text>
                 </TouchableOpacity>
               </View>
@@ -583,13 +598,17 @@ export default function RestaurantMenuScreen({ restaurantId, highlightItemId, on
           {/* Meta chips row (real backend values only) */}
           <View style={ms.metaRow}>
             {restaurant?.rating != null && Number(restaurant.rating) > 0 && (
-              <View style={[ms.metaChip, { backgroundColor: theme.colors.dark }]}>
+              <TouchableOpacity
+                style={[ms.metaChip, { backgroundColor: theme.colors.dark }]}
+                onPress={() => openInfoModal('comment')}
+                activeOpacity={0.8}
+              >
                 <StarIcon size={12} color="#FFFFFF" />
                 <Text style={[ms.metaChipText, { color: '#FFFFFF' }]}>
                   {Number(restaurant.rating).toFixed(1)}
                   {restaurant.numReviews ? ` (${restaurant.numReviews})` : ''}
                 </Text>
-              </View>
+              </TouchableOpacity>
             )}
             {restaurant?.deliveryFee != null && (
               <View style={ms.metaChip}>
@@ -793,6 +812,10 @@ export default function RestaurantMenuScreen({ restaurantId, highlightItemId, on
         <RestaurantInfoModal
           visible={infoVisible}
           restaurant={effectiveRestaurant}
+          idToken={idToken}
+          currentUser={currentUser}
+          initialTab={infoInitialTab}
+          onReviewSubmitted={() => loadMenu(true)}
           onClose={() => setInfoVisible(false)}
         />
       )}
@@ -843,7 +866,6 @@ const ms = StyleSheet.create({
     alignItems: 'center',
     ...theme.shadow.card,
   },
-  backIcon: { color: theme.colors.ink900, fontSize: 24, fontWeight: '700', lineHeight: 26, marginTop: -2 },
   infoBtn: {
     position: 'absolute',
     top: 46,

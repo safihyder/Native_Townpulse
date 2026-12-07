@@ -1,27 +1,28 @@
 /**
- * OrdersTab.tsx — Order history list for user dashboard
+ * OrdersTab.tsx — Modern Light Red & Light Black order history, live tracking & ratings
  */
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  BackHandler,
   FlatList,
+  Image,
   RefreshControl,
+  StatusBar,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
-  PermissionsAndroid,
-  Platform,
-  Image,
-  TextInput,
 } from 'react-native';
 import Share from 'react-native-share';
 import { appConfig } from '../../config/appConfig';
-import { generateInvoicePdf, InvoiceOrderData } from '../../utils/InvoiceGenerator';
-import { SearchIcon } from '../../components/SvgIcons';
+import { generateInvoicePdf } from '../../utils/InvoiceGenerator';
+import { ChevronLeftIcon, ReceiptIcon, SearchIcon, StarIcon } from '../../components/SvgIcons';
 import { useToast } from '../../context/ToastContext';
 import { cancelOrder } from '../../services/userApi';
+import { theme } from '../../theme/tokens';
 
 // ── Types ──────────────────────────────────────────────────────────────────────
 interface OrderItem {
@@ -30,11 +31,15 @@ interface OrderItem {
   image?: string;
   variantName?: string;
   price?: number;
+  finalPrice?: number;
+  unitPrice?: number;
 }
+
 interface OrderDoc {
   _id: string;
   orderId: string;
   status: string;
+  restaurantId?: { _id?: string; name?: string; logo?: string } | string;
   items: OrderItem[];
   pricing: {
     itemsTotal?: number;
@@ -58,48 +63,130 @@ interface OrderDoc {
     pickup?: { coordinates?: { lat: number; lng: number } };
   };
   hasRated?: boolean;
+  isRated?: boolean;
+  rated?: boolean;
   createdAt: string;
 }
 
 type Props = {
   idToken: string;
+  ratedOrderIds?: string[];
   onOpenTracking: (order: OrderDoc) => void;
   onOpenReview: (order: OrderDoc) => void;
   onBack?: () => void;
 };
 
+type TabType = 'Delivery' | 'History' | 'Rating';
+type HistoryFilter = 'All' | 'Delivered' | 'Cancelled';
+
 function formatDate(iso: string) {
   const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
   const day = String(d.getDate()).padStart(2, '0');
   const mon = String(d.getMonth() + 1).padStart(2, '0');
   const yr = d.getFullYear();
   return `${day}/${mon}/${yr}`;
 }
 
-export default function OrdersTab({ idToken, onOpenTracking, onOpenReview, onBack }: Props) {
+export default function OrdersTab({
+  idToken,
+  ratedOrderIds = [],
+  onOpenTracking,
+  onOpenReview,
+  onBack,
+}: Props) {
   const { showToast } = useToast();
   const [orders, setOrders] = useState<OrderDoc[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [generatingInvoice, setGeneratingInvoice] = useState(false);
+  const [generatingInvoiceId, setGeneratingInvoiceId] = useState<string | null>(null);
   const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
 
-  // Tabs state
-  type TabType = 'Delivery' | 'History' | 'Rating';
-  type HistoryFilter = 'All' | 'Delivered' | 'Cancelled';
   const [activeTab, setActiveTab] = useState<TabType>('History');
   const [historyFilter, setHistoryFilter] = useState<HistoryFilter>('All');
+  const [hasAutoSwitchedTab, setHasAutoSwitchedTab] = useState(false);
+
+  const [isSearching, setIsSearching] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [fetchError, setFetchError] = useState<string | null>(null);
 
   const isTerminalStatus = (status?: string) => {
     const s = (status || '').toUpperCase();
     return s === 'DELIVERED' || s === 'CANCELLED' || s === 'CANCELED' || s === 'REJECTED';
   };
 
-  // Search state
-  const [isSearching, setIsSearching] = useState(false);
-  const [searchQuery, setSearchQuery] = useState('');
+  const isOrderRated = useCallback(
+    (o: OrderDoc) =>
+      Boolean(o.hasRated || o.isRated || o.rated || ratedOrderIds.includes(o.orderId) || ratedOrderIds.includes(o._id)),
+    [ratedOrderIds],
+  );
 
-  const [fetchError, setFetchError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!isSearching) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      setIsSearching(false);
+      setSearchQuery('');
+      return true;
+    });
+    return () => sub.remove();
+  }, [isSearching]);
+
+  const fetchOrders = useCallback(async () => {
+    try {
+      setFetchError(null);
+      const res = await fetch(`${appConfig.apiBaseUrl}/api/orders/my-orders?t=${Date.now()}`, {
+        headers: {
+          Authorization: `Bearer ${idToken}`,
+          'Cache-Control': 'no-cache',
+          Pragma: 'no-cache',
+        },
+      });
+      const json = await res.json();
+      if (json.success) {
+        const orderList = json.orders ?? json.data ?? [];
+        setOrders(Array.isArray(orderList) ? orderList : []);
+      } else {
+        setFetchError(json.message || 'Failed to load orders');
+      }
+    } catch (e: any) {
+      setFetchError(e.message || 'Network error');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [idToken]);
+
+  useEffect(() => {
+    fetchOrders();
+  }, [fetchOrders]);
+
+  const hasActiveOrders = useMemo(
+    () => orders.some(o => !isTerminalStatus(o.status)),
+    [orders],
+  );
+
+  const unratedCount = useMemo(
+    () => orders.filter(o => (o.status || '').toUpperCase() === 'DELIVERED' && !isOrderRated(o)).length,
+    [orders, isOrderRated],
+  );
+
+  useEffect(() => {
+    if (!hasActiveOrders) return;
+    const interval = setInterval(fetchOrders, 30000);
+    return () => clearInterval(interval);
+  }, [hasActiveOrders, fetchOrders]);
+
+  useEffect(() => {
+    if (hasActiveOrders && !hasAutoSwitchedTab) {
+      setActiveTab('Delivery');
+      setHasAutoSwitchedTab(true);
+    }
+  }, [hasActiveOrders, hasAutoSwitchedTab]);
+
+  const onRefresh = () => {
+    setRefreshing(true);
+    fetchOrders();
+  };
 
   const handleCancelOrder = (order: OrderDoc) => {
     Alert.alert(
@@ -137,72 +224,46 @@ export default function OrdersTab({ idToken, onOpenTracking, onOpenReview, onBac
             }
           },
         },
-      ]
+      ],
     );
   };
 
-  const fetchOrders = useCallback(async () => {
+  const handleDownloadInvoice = async (order: OrderDoc) => {
     try {
-      setFetchError(null);
-      console.log('[OrdersTab] Fetching orders with token:', idToken?.slice(0, 20) + '...');
-      const res = await fetch(`${appConfig.apiBaseUrl}/api/orders/my-orders?t=${Date.now()}`, {
-        headers: { 
-          Authorization: `Bearer ${idToken}`,
-          'Cache-Control': 'no-cache',
-          'Pragma': 'no-cache'
-        },
+      setGeneratingInvoiceId(order._id);
+      const pdfPath = await generateInvoicePdf({
+        orderId: order.orderId,
+        createdAt: order.createdAt,
+        paymentMode: order.payment?.mode || 'CASH',
+        items: order.items.map(i => ({
+          name: i.name,
+          quantity: i.quantity,
+          pricing: { finalPrice: i.finalPrice ?? i.unitPrice ?? i.price ?? 0 },
+        })),
+        pricing: order.pricing,
       });
-      const json = await res.json();
-      console.log('[OrdersTab] Response status:', res.status, 'success:', json.success, 'count:', json.orders?.length ?? json.data?.length ?? json.count ?? 0);
-      if (json.success) {
-        // Backend may return orders in `orders` or `data` field
-        const orderList = json.orders ?? json.data ?? [];
-        setOrders(orderList);
-        if (orderList.length === 0) {
-          console.log('[OrdersTab] API returned 0 orders');
-        }
-      } else {
-        console.error('[OrdersTab] API error:', json.message);
-        setFetchError(json.message || 'Failed to load orders');
+      if (pdfPath) {
+        await Share.open({
+          url: `file://${pdfPath}`,
+          type: 'application/pdf',
+          title: `Invoice_${order.orderId}`,
+        });
       }
-    } catch (e: any) {
-      console.error('[OrdersTab] Network error:', e.message);
-      setFetchError(e.message || 'Network error');
+    } catch {
+      showToast({ type: 'error', title: 'Error', body: 'Failed to generate invoice.' });
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      setGeneratingInvoiceId(null);
     }
-  }, [idToken]);
-
-  useEffect(() => { fetchOrders(); }, [fetchOrders]);
-
-  // Auto-refresh every 30s if there are active orders
-  const hasActiveOrders = orders.some(o => !isTerminalStatus(o.status));
-  useEffect(() => {
-    if (!hasActiveOrders) return;
-    const interval = setInterval(fetchOrders, 30000);
-    return () => clearInterval(interval);
-  }, [orders, fetchOrders]);
-
-  // Default to Delivery tab if there are active orders and we haven't manually switched
-  useEffect(() => {
-    if (hasActiveOrders && activeTab === 'History') {
-      setActiveTab('Delivery');
-    }
-  }, [hasActiveOrders]);
-
-  const onRefresh = () => {
-    setRefreshing(true);
-    fetchOrders();
   };
 
-  // Filter orders based on active tab and search query
   const filteredOrders = orders.filter(o => {
     if (searchQuery.trim()) {
-      const query = searchQuery.toLowerCase();
-      const matchOrderId = o.orderId?.toLowerCase().includes(query);
-      const matchItemName = o.items.some(item => item.name?.toLowerCase().includes(query));
-      if (!matchOrderId && !matchItemName) return false;
+      const q = searchQuery.toLowerCase();
+      const matchOrderId = o.orderId?.toLowerCase().includes(q);
+      const matchItem = o.items.some(item => item.name?.toLowerCase().includes(q));
+      const restName = typeof o.restaurantId === 'object' ? o.restaurantId?.name : '';
+      const matchRest = restName?.toLowerCase().includes(q);
+      if (!matchOrderId && !matchItem && !matchRest) return false;
     }
 
     const upperStatus = (o.status || '').toUpperCase();
@@ -214,11 +275,11 @@ export default function OrdersTab({ idToken, onOpenTracking, onOpenReview, onBac
       if (historyFilter === 'Cancelled') return upperStatus !== 'DELIVERED';
       return true;
     }
-    if (activeTab === 'Rating') return upperStatus === 'DELIVERED' && !o.hasRated;
+    if (activeTab === 'Rating') return upperStatus === 'DELIVERED' && !isOrderRated(o);
     return true;
   });
 
-  const handleOrderPress = async (order: OrderDoc) => {
+  const handleOrderPress = (order: OrderDoc) => {
     const upperStatus = (order.status || '').toUpperCase();
     if (!isTerminalStatus(upperStatus)) {
       onOpenTracking(order);
@@ -234,108 +295,106 @@ export default function OrdersTab({ idToken, onOpenTracking, onOpenReview, onBac
       return;
     }
 
-    const downloadInvoice = async () => {
-      try {
-        setGeneratingInvoice(true);
-        const pdfPath = await generateInvoicePdf({
-          orderId: order.orderId,
-          createdAt: order.createdAt,
-          paymentMode: order.payment?.mode || 'Unknown',
-          items: order.items.map(i => ({
-            name: i.name,
-            quantity: i.quantity,
-            pricing: { finalPrice: (i as any).finalPrice ?? (i as any).unitPrice ?? i.price ?? 0 }
-          })),
-          pricing: order.pricing
-        });
-        if (pdfPath) {
-          await Share.open({
-            url: `file://${pdfPath}`,
-            type: 'application/pdf',
-            title: `Invoice_${order.orderId}`,
-          });
-        }
-      } catch (e) {
-        showToast({ type: 'error', title: 'Error', body: 'Failed to generate invoice.' });
-      } finally {
-        setGeneratingInvoice(false);
-      }
-    };
-
-    if (order.status === 'DELIVERED' && !order.hasRated) {
-      // If unrated, open review directly; user can download invoice from history tab
+    if (activeTab === 'Rating') {
       onOpenReview(order);
     } else {
-      downloadInvoice();
+      handleDownloadInvoice(order);
     }
   };
 
   if (loading) {
     return (
       <View style={st.center}>
-        <ActivityIndicator color="#FBC02D" size="large" />
+        <StatusBar barStyle="dark-content" backgroundColor={theme.colors.white} />
+        <ActivityIndicator color={theme.colors.brandPrimary} size="large" />
       </View>
     );
   }
 
   return (
     <View style={st.root}>
-      {/* ── HEADER ───────────────────────────────────────────────────────── */}
+      <StatusBar barStyle="dark-content" backgroundColor={theme.colors.white} />
+
+      {/* ── Header ───────────────────────────────────────────────────────── */}
       <View style={st.header}>
         {isSearching ? (
           <>
-            <TouchableOpacity style={st.iconBtn} onPress={() => { setIsSearching(false); setSearchQuery(''); }} hitSlop={{ top: 20, bottom: 20, left: 20, right: 20 }}>
-              <Text style={[st.headerIcon, { fontSize: 24, fontWeight: '800' }]}>‹</Text>
+            <TouchableOpacity
+              style={st.backBtn}
+              onPress={() => {
+                setIsSearching(false);
+                setSearchQuery('');
+              }}
+              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            >
+              <ChevronLeftIcon size={20} color={theme.colors.ink900} />
             </TouchableOpacity>
-            <TextInput 
+            <TextInput
               style={st.searchInput}
-              placeholder="Search items or order ID..."
+              placeholder="Search items, restaurant or order ID..."
               value={searchQuery}
               onChangeText={setSearchQuery}
               autoFocus
-              placeholderTextColor="#9CA3AF"
+              placeholderTextColor={theme.colors.ink400}
             />
           </>
         ) : (
           <>
-            <TouchableOpacity style={st.iconBtn} onPress={onBack} hitSlop={{ top: 20, bottom: 20, left: 20, right: 20 }}>
-              <Text style={[st.headerIcon, { fontSize: 24, fontWeight: '800' }]}>‹</Text>
+            <TouchableOpacity
+              style={st.backBtn}
+              onPress={onBack}
+              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            >
+              <ChevronLeftIcon size={20} color={theme.colors.ink900} />
             </TouchableOpacity>
-            <Text style={st.headerTitle}>Your order</Text>
-            <TouchableOpacity style={st.iconBtn} onPress={() => setIsSearching(true)} hitSlop={{ top: 20, bottom: 20, left: 20, right: 20 }}>
-              <SearchIcon size={22} color="#4B5563" />
+            <Text style={st.headerTitle}>Your Orders</Text>
+            <TouchableOpacity
+              style={st.searchBtn}
+              onPress={() => setIsSearching(true)}
+              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            >
+              <SearchIcon size={19} color={theme.colors.brandPrimary} />
             </TouchableOpacity>
           </>
         )}
       </View>
 
-      {/* ── TABS ─────────────────────────────────────────────────────────── */}
-      <View style={st.tabsContainer}>
-        {hasActiveOrders && (
-          <TouchableOpacity 
-            style={[st.tabBtn, activeTab === 'Delivery' && st.tabBtnActive]} 
-            onPress={() => setActiveTab('Delivery')}
-            activeOpacity={0.8}
-          >
-            <Text style={[st.tabText, activeTab === 'Delivery' && st.tabTextActive]}>Delivery</Text>
-          </TouchableOpacity>
-        )}
-        
-        <TouchableOpacity 
-          style={[st.tabBtn, activeTab === 'History' && st.tabBtnActive]} 
-          onPress={() => setActiveTab('History')}
-          activeOpacity={0.8}
-        >
-          <Text style={[st.tabText, activeTab === 'History' && st.tabTextActive]}>History</Text>
-        </TouchableOpacity>
+      {/* ── Segmented Tabs ───────────────────────────────────────────────── */}
+      <View style={st.tabsWrap}>
+        <View style={st.tabsBar}>
+          {hasActiveOrders && (
+            <TouchableOpacity
+              style={[st.tabBtn, activeTab === 'Delivery' && st.tabBtnActive]}
+              onPress={() => setActiveTab('Delivery')}
+              activeOpacity={0.85}
+            >
+              <Text style={[st.tabText, activeTab === 'Delivery' && st.tabTextActive]}>Active</Text>
+            </TouchableOpacity>
+          )}
 
-        <TouchableOpacity 
-          style={[st.tabBtn, activeTab === 'Rating' && st.tabBtnActive]} 
-          onPress={() => setActiveTab('Rating')}
-          activeOpacity={0.8}
-        >
-          <Text style={[st.tabText, activeTab === 'Rating' && st.tabTextActive]}>Rating</Text>
-        </TouchableOpacity>
+          <TouchableOpacity
+            style={[st.tabBtn, activeTab === 'History' && st.tabBtnActive]}
+            onPress={() => setActiveTab('History')}
+            activeOpacity={0.85}
+          >
+            <Text style={[st.tabText, activeTab === 'History' && st.tabTextActive]}>History</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[st.tabBtn, activeTab === 'Rating' && st.tabBtnActive]}
+            onPress={() => setActiveTab('Rating')}
+            activeOpacity={0.85}
+          >
+            <View style={st.tabLabelRow}>
+              <Text style={[st.tabText, activeTab === 'Rating' && st.tabTextActive]}>Rate</Text>
+              {unratedCount > 0 && (
+                <View style={[st.countBadge, activeTab === 'Rating' && st.countBadgeActive]}>
+                  <Text style={st.countBadgeText}>{unratedCount}</Text>
+                </View>
+              )}
+            </View>
+          </TouchableOpacity>
+        </View>
       </View>
 
       {activeTab === 'History' && (
@@ -343,11 +402,11 @@ export default function OrdersTab({ idToken, onOpenTracking, onOpenReview, onBac
           {(['All', 'Delivered', 'Cancelled'] as HistoryFilter[]).map(f => (
             <TouchableOpacity
               key={f}
-              style={[st.historyFilterChip, historyFilter === f && st.historyFilterChipActive]}
+              style={[st.filterChip, historyFilter === f && st.filterChipActive]}
               onPress={() => setHistoryFilter(f)}
               activeOpacity={0.8}
             >
-              <Text style={[st.historyFilterText, historyFilter === f && st.historyFilterTextActive]}>
+              <Text style={[st.filterChipText, historyFilter === f && st.filterChipTextActive]}>
                 {f}
               </Text>
             </TouchableOpacity>
@@ -355,114 +414,200 @@ export default function OrdersTab({ idToken, onOpenTracking, onOpenReview, onBac
         </View>
       )}
 
-      {/* ── LIST ─────────────────────────────────────────────────────────── */}
+      {/* ── Orders List ──────────────────────────────────────────────────── */}
       <FlatList
         data={filteredOrders}
         keyExtractor={o => o._id}
         contentContainerStyle={st.list}
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor="#111" />}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={onRefresh}
+            tintColor={theme.colors.brandPrimary}
+          />
+        }
         renderItem={({ item }) => {
-          const firstItem = item.items[0]; // Assuming we only show the first item like the mockup
+          const firstItem = item.items[0];
+          const totalItems = item.items.reduce((sum, i) => sum + (i.quantity || 1), 0);
           const upperStatus = (item.status || '').toUpperCase();
           const isActive = !isTerminalStatus(upperStatus);
-          const isCancelled = upperStatus === 'CANCELLED' || upperStatus === 'CANCELED' || upperStatus === 'REJECTED';
-          
-          let etaStr = 'Delivered';
+          const isCancelled =
+            upperStatus === 'CANCELLED' || upperStatus === 'CANCELED' || upperStatus === 'REJECTED';
+          const isDelivered = upperStatus === 'DELIVERED';
+          const restaurantName =
+            typeof item.restaurantId === 'object' ? item.restaurantId?.name : undefined;
+          const rated = isOrderRated(item);
+
+          let statusLabel = 'Delivered';
           if (upperStatus === 'CANCELLED' || upperStatus === 'CANCELED') {
-            etaStr = 'Cancelled';
+            statusLabel = 'Cancelled';
           } else if (upperStatus === 'REJECTED') {
-            etaStr = 'Rejected';
+            statusLabel = 'Rejected';
           } else if (isActive) {
             const etaMinutes = item.delivery?.tracking?.etaMinutes;
             if (etaMinutes) {
               const d = new Date();
               d.setMinutes(d.getMinutes() + etaMinutes);
-              etaStr = `Est. Time ${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`;
+              statusLabel = `ETA ${d.getHours().toString().padStart(2, '0')}:${d.getMinutes().toString().padStart(2, '0')}`;
             } else {
-              etaStr = 'Preparing...';
+              statusLabel = upperStatus.replace(/_/g, ' ');
             }
           }
 
           return (
-            <TouchableOpacity style={st.card} onPress={() => handleOrderPress(item)} activeOpacity={0.9}>
-              
-              {/* Order ID & Date Row */}
-              <View style={st.cardHeaderRow}>
-                <View style={st.orderIdCol}>
-                  <Text style={st.receiptIcon}>🧾</Text>
-                  <Text style={st.orderId}># {item.orderId.slice(-8)}</Text>
+            <TouchableOpacity
+              style={st.card}
+              onPress={() => handleOrderPress(item)}
+              activeOpacity={0.88}
+            >
+              {/* Header Row */}
+              <View style={st.cardHeader}>
+                <View style={st.orderIdRow}>
+                  <ReceiptIcon size={15} color={theme.colors.brandPrimary} />
+                  <Text style={st.orderId}>#{item.orderId.slice(-8)}</Text>
+                  {restaurantName ? (
+                    <Text style={st.restName} numberOfLines={1}>
+                      • {restaurantName}
+                    </Text>
+                  ) : null}
                 </View>
                 <Text style={st.dateText}>{formatDate(item.createdAt)}</Text>
               </View>
 
-              {/* Item Details Row */}
+              {/* Item Row */}
               {firstItem && (
-                <View style={st.itemContentRow}>
-                  
-                  <View style={st.itemImageWrap}>
+                <View style={st.itemRow}>
+                  <View style={st.itemImgWrap}>
                     {firstItem.image ? (
-                      <Image source={{ uri: firstItem.image }} style={st.itemImage} />
+                      <Image source={{ uri: firstItem.image }} style={st.itemImg} />
                     ) : (
-                      <Text style={{fontSize: 24}}>🍲</Text>
+                      <Text style={st.itemImgLetter}>
+                        {(firstItem.name || 'O')[0].toUpperCase()}
+                      </Text>
                     )}
                   </View>
 
-                  <Text style={st.itemQty}>{firstItem.quantity} x</Text>
-                  
                   <View style={st.itemInfo}>
-                    <Text style={st.itemName}>{firstItem.name}</Text>
-                    {firstItem.variantName ? (
-                      <Text style={st.itemVariant}>{firstItem.variantName}</Text>
-                    ) : (
-                      <Text style={st.itemVariant}>Standard</Text>
-                    )}
+                    <Text style={st.itemName} numberOfLines={1}>
+                      {firstItem.quantity}× {firstItem.name}
+                    </Text>
+                    <Text style={st.itemSub} numberOfLines={1}>
+                      {[
+                        firstItem.variantName,
+                        totalItems > firstItem.quantity ? `+${totalItems - firstItem.quantity} more` : null,
+                        item.payment?.mode,
+                      ]
+                        .filter(Boolean)
+                        .join(' • ')}
+                    </Text>
                   </View>
 
-                  <View style={st.priceCol}>
-                    <Text style={st.itemPrice}>₹{item.pricing?.grandTotal ?? item.pricing?.itemsTotal ?? 0}</Text>
-                  </View>
-
+                  <Text style={st.totalPrice}>
+                    ₹{item.pricing?.grandTotal ?? item.pricing?.itemsTotal ?? 0}
+                  </Text>
                 </View>
               )}
 
-              {/* ETA Pill Row & Cancel Action */}
-              <View style={st.etaPillContainer}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <View style={[st.etaPill, isCancelled && st.cancelledPill]}>
-                     <Text style={[st.etaPillText, isCancelled && st.cancelledPillText]}>{etaStr}</Text>
-                  </View>
-                  {item.items.length > 1 && (
-                    <Text style={st.moreItemsText}>+ {item.items.length - 1} more items</Text>
+              {/* Footer Row */}
+              <View style={st.cardFooter}>
+                <View
+                  style={[
+                    st.statusPill,
+                    isActive && st.statusPillActive,
+                    isCancelled && st.statusPillCancelled,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      st.statusPillText,
+                      isActive && st.statusPillTextActive,
+                      isCancelled && st.statusPillTextCancelled,
+                    ]}
+                  >
+                    {statusLabel}
+                  </Text>
+                </View>
+
+                <View style={st.actionsRow}>
+                  {upperStatus === 'PLACED' && (
+                    <TouchableOpacity
+                      style={st.cancelPill}
+                      onPress={() => handleCancelOrder(item)}
+                      disabled={cancellingOrderId === item._id}
+                    >
+                      {cancellingOrderId === item._id ? (
+                        <ActivityIndicator size="small" color={theme.colors.brandPrimary} />
+                      ) : (
+                        <Text style={st.cancelPillText}>Cancel</Text>
+                      )}
+                    </TouchableOpacity>
+                  )}
+
+                  {isActive && (
+                    <TouchableOpacity
+                      style={st.trackPill}
+                      onPress={() => onOpenTracking(item)}
+                      activeOpacity={0.85}
+                    >
+                      <Text style={st.trackPillText}>Track Order ›</Text>
+                    </TouchableOpacity>
+                  )}
+
+                  {isDelivered && activeTab === 'History' && (
+                    <TouchableOpacity
+                      style={st.invoicePill}
+                      onPress={() => handleDownloadInvoice(item)}
+                      disabled={generatingInvoiceId === item._id}
+                      activeOpacity={0.85}
+                    >
+                      {generatingInvoiceId === item._id ? (
+                        <ActivityIndicator size="small" color={theme.colors.ink900} />
+                      ) : (
+                        <Text style={st.invoicePillText}>Invoice</Text>
+                      )}
+                    </TouchableOpacity>
+                  )}
+
+                  {isDelivered && !rated && (
+                    <TouchableOpacity
+                      style={st.ratePill}
+                      onPress={() => onOpenReview(item)}
+                      activeOpacity={0.85}
+                    >
+                      <StarIcon size={12} color="#FFFFFF" />
+                      <Text style={st.ratePillText}>Rate Order</Text>
+                    </TouchableOpacity>
                   )}
                 </View>
-                {item.status === 'PLACED' && (
-                  <TouchableOpacity
-                    style={st.cardCancelBtn}
-                    onPress={() => handleCancelOrder(item)}
-                    disabled={cancellingOrderId === item._id}
-                    hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                  >
-                    {cancellingOrderId === item._id ? (
-                      <ActivityIndicator size="small" color="#DC2626" />
-                    ) : (
-                      <Text style={st.cardCancelBtnText}>Cancel</Text>
-                    )}
-                  </TouchableOpacity>
-                )}
               </View>
-
             </TouchableOpacity>
           );
         }}
         ListEmptyComponent={
           <View style={st.empty}>
-            <Text style={{ fontSize: 56 }}>📦</Text>
-            <Text style={st.emptyTitle}>{fetchError ? 'Failed to load orders' : 'No orders found'}</Text>
-            {fetchError && <Text style={{ color: '#EF4444', marginTop: 8, textAlign: 'center', paddingHorizontal: 20 }}>{fetchError}</Text>}
-            <TouchableOpacity onPress={onRefresh} style={{ marginTop: 16, backgroundColor: '#4F46E5', paddingHorizontal: 20, paddingVertical: 10, borderRadius: 8 }}>
-              <Text style={{ color: '#FFF', fontWeight: '700' }}>Retry</Text>
-            </TouchableOpacity>
+            <View style={st.emptyIconWrap}>
+              <ReceiptIcon size={34} color={theme.colors.brandPrimary} />
+            </View>
+            <Text style={st.emptyTitle}>
+              {fetchError
+                ? 'Failed to load orders'
+                : activeTab === 'Rating'
+                ? 'All caught up!'
+                : 'No orders found'}
+            </Text>
+            <Text style={st.emptySub}>
+              {fetchError
+                ? fetchError
+                : activeTab === 'Rating'
+                ? 'You have rated all of your delivered orders.'
+                : 'Your order history and live deliveries will appear here.'}
+            </Text>
+            {fetchError ? (
+              <TouchableOpacity onPress={onRefresh} style={st.retryBtn} activeOpacity={0.85}>
+                <Text style={st.retryBtnText}>Retry</Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
         }
       />
@@ -471,161 +616,225 @@ export default function OrdersTab({ idToken, onOpenTracking, onOpenReview, onBac
 }
 
 const st = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#F9FAFB' },
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  root: { flex: 1, backgroundColor: theme.colors.brandCanvasDark },
+  center: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: theme.colors.brandCanvasDark },
 
-  // Header
   header: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingTop: 60,
-    paddingBottom: 20,
-    backgroundColor: '#F9FAFB',
+    justifyContent: 'space-between',
+    paddingTop: 48,
+    paddingHorizontal: 16,
+    paddingBottom: 14,
+    backgroundColor: theme.colors.white,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.lineLight,
+    gap: 12,
   },
-  iconBtn: { padding: 4 },
-  headerIcon: { fontSize: 24, color: '#111827', fontWeight: '500' },
-  headerTitle: { fontSize: 18, fontWeight: '800', color: '#111827' },
+  backBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: theme.colors.lineLight,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  searchBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: theme.colors.brandPrimarySoft,
+    borderWidth: 1,
+    borderColor: theme.colors.brandRedBorder,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  headerTitle: { fontSize: 17, fontWeight: '900', color: theme.colors.ink900 },
   searchInput: {
     flex: 1,
     height: 40,
-    backgroundColor: '#F3F4F6',
-    borderRadius: 8,
-    paddingHorizontal: 12,
-    fontSize: 16,
-    color: '#111827',
-    marginRight: 16,
+    backgroundColor: theme.colors.brandCanvasDark,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: theme.colors.line,
+    paddingHorizontal: 14,
+    fontSize: 14,
+    fontWeight: '600',
+    color: theme.colors.ink900,
   },
 
-  // Tabs
-  tabsContainer: {
+  tabsWrap: {
+    backgroundColor: theme.colors.white,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.lineLight,
+  },
+  tabsBar: {
     flexDirection: 'row',
-    paddingHorizontal: 20,
-    marginBottom: 20,
-    gap: 12,
+    backgroundColor: theme.colors.lineLight,
+    borderRadius: 12,
+    padding: 4,
+    gap: 4,
   },
   tabBtn: {
     flex: 1,
-    paddingVertical: 12,
-    alignItems: 'center',
-    borderRadius: 8,
-    backgroundColor: '#FFFFFF',
-  },
-  tabBtnActive: {
-    backgroundColor: '#E0E7FF',
-  },
-  tabText: {
-    color: '#6B7280',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  tabTextActive: {
-    color: '#4F46E5',
-  },
-
-  // List
-  list: { padding: 20, paddingTop: 0, paddingBottom: 80, gap: 16 },
-
-  // Card
-  card: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
-    padding: 20,
-    shadowColor: '#000', shadowOpacity: 0.03, shadowRadius: 8, elevation: 2,
-    shadowOffset: { width: 0, height: 2 },
-  },
-  cardHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 20,
-  },
-  orderIdCol: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  receiptIcon: { fontSize: 18, color: '#F5A623' },
-  orderId: { fontSize: 15, fontWeight: '800', color: '#111827' },
-  dateText: { fontSize: 13, color: '#9CA3AF', fontWeight: '500' },
-
-  itemContentRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  itemImageWrap: {
-    width: 48, height: 48, borderRadius: 12,
-    backgroundColor: '#F3F4F6',
-    justifyContent: 'center', alignItems: 'center',
-    marginRight: 16, overflow: 'hidden'
-  },
-  itemImage: { width: '100%', height: '100%' },
-  itemQty: { fontSize: 14, fontWeight: '800', color: '#111827', width: 28 },
-  
-  itemInfo: { flex: 1 },
-  itemName: { fontSize: 15, fontWeight: '800', color: '#111827', marginBottom: 2 },
-  itemVariant: { fontSize: 12, color: '#9CA3AF' },
-  
-  priceCol: { alignItems: 'flex-end', justifyContent: 'center' },
-  itemPrice: { fontSize: 16, fontWeight: '800', color: '#111827' },
-
-  etaPillContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between'
-  },
-  etaPill: {
-    backgroundColor: '#1F2937',
-    paddingHorizontal: 12, paddingVertical: 6,
-    borderRadius: 8, alignSelf: 'flex-start'
-  },
-  etaPillText: { color: '#FFF', fontSize: 11, fontWeight: '700' },
-  cancelledPill: {
-    backgroundColor: '#FEE2E2',
-    borderWidth: 1,
-    borderColor: '#FECACA',
-  },
-  cancelledPillText: { color: '#DC2626' },
-  historyFilterRow: {
-    flexDirection: 'row',
-    gap: 8,
-    paddingHorizontal: 20,
-    paddingBottom: 10,
-  },
-  historyFilterChip: {
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: 999,
-    backgroundColor: '#E5E7EB',
-  },
-  historyFilterChipActive: {
-    backgroundColor: '#111827',
-  },
-  historyFilterText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#4B5563',
-  },
-  historyFilterTextActive: {
-    color: '#FFFFFF',
-  },
-  moreItemsText: { color: '#9CA3AF', fontSize: 12, fontWeight: '500' },
-
-  cardCancelBtn: {
-    backgroundColor: '#FEE2E2',
-    borderWidth: 1,
-    borderColor: '#FCA5A5',
-    paddingHorizontal: 12,
-    paddingVertical: 5,
-    borderRadius: 8,
+    paddingVertical: 9,
+    borderRadius: 9,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  cardCancelBtnText: {
-    color: '#DC2626',
-    fontSize: 12,
-    fontWeight: '700',
+  tabBtnActive: { backgroundColor: theme.colors.dark },
+  tabLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  tabText: { fontSize: 13.5, fontWeight: '700', color: theme.colors.ink500 },
+  tabTextActive: { color: '#FFFFFF', fontWeight: '800' },
+  countBadge: {
+    backgroundColor: theme.colors.brandPrimary,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 999,
   },
+  countBadgeActive: { backgroundColor: theme.colors.brandPrimary },
+  countBadgeText: { color: '#FFFFFF', fontSize: 10, fontWeight: '900' },
 
-  // Empty
-  empty: { paddingVertical: 60, alignItems: 'center' },
-  emptyTitle: { fontSize: 18, fontWeight: '700', color: '#111', marginTop: 12 },
+  historyFilterRow: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 4,
+  },
+  filterChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: theme.colors.white,
+    borderWidth: 1,
+    borderColor: theme.colors.line,
+  },
+  filterChipActive: {
+    backgroundColor: theme.colors.brandPrimary,
+    borderColor: theme.colors.brandPrimary,
+  },
+  filterChipText: { fontSize: 12, fontWeight: '700', color: theme.colors.ink500 },
+  filterChipTextActive: { color: '#FFFFFF' },
+
+  list: { padding: 16, paddingBottom: 40, gap: 12 },
+
+  card: {
+    backgroundColor: theme.colors.white,
+    borderRadius: 18,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: theme.colors.lineLight,
+    gap: 12,
+    ...theme.shadow.card,
+  },
+  cardHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingBottom: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.lineLight,
+  },
+  orderIdRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1, marginRight: 8 },
+  orderId: { fontSize: 13, fontWeight: '900', color: theme.colors.ink900 },
+  restName: { fontSize: 12.5, fontWeight: '700', color: theme.colors.ink500, flexShrink: 1 },
+  dateText: { fontSize: 11.5, fontWeight: '600', color: theme.colors.ink400 },
+
+  itemRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  itemImgWrap: {
+    width: 48,
+    height: 48,
+    borderRadius: 12,
+    backgroundColor: theme.colors.brandPrimarySoft,
+    justifyContent: 'center',
+    alignItems: 'center',
+    overflow: 'hidden',
+  },
+  itemImg: { width: '100%', height: '100%' },
+  itemImgLetter: { fontSize: 19, fontWeight: '900', color: theme.colors.brandPrimary },
+  itemInfo: { flex: 1 },
+  itemName: { fontSize: 14, fontWeight: '800', color: theme.colors.ink900 },
+  itemSub: { fontSize: 11.5, color: theme.colors.ink500, fontWeight: '600', marginTop: 2 },
+  totalPrice: { fontSize: 15.5, fontWeight: '900', color: theme.colors.ink900 },
+
+  cardFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  statusPill: {
+    backgroundColor: '#DCFCE7',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  statusPillActive: {
+    backgroundColor: theme.colors.dark,
+  },
+  statusPillCancelled: {
+    backgroundColor: theme.colors.brandPrimarySoft,
+  },
+  statusPillText: { fontSize: 11, fontWeight: '800', color: '#16A34A' },
+  statusPillTextActive: { color: '#FFFFFF' },
+  statusPillTextCancelled: { color: theme.colors.brandPrimary },
+
+  actionsRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  cancelPill: {
+    backgroundColor: theme.colors.brandPrimarySoft,
+    borderWidth: 1,
+    borderColor: theme.colors.brandRedBorder,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  cancelPillText: { fontSize: 11.5, fontWeight: '800', color: theme.colors.brandPrimary },
+  trackPill: {
+    backgroundColor: theme.colors.brandPrimary,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  trackPillText: { fontSize: 11.5, fontWeight: '800', color: '#FFFFFF' },
+  invoicePill: {
+    backgroundColor: theme.colors.lineLight,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  invoicePillText: { fontSize: 11.5, fontWeight: '800', color: theme.colors.ink900 },
+  ratePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: theme.colors.brandPrimary,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  ratePillText: { fontSize: 11.5, fontWeight: '800', color: '#FFFFFF' },
+
+  empty: { alignItems: 'center', paddingVertical: 64, paddingHorizontal: 28, gap: 8 },
+  emptyIconWrap: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    backgroundColor: theme.colors.brandPrimarySoft,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 6,
+  },
+  emptyTitle: { fontSize: 17, fontWeight: '900', color: theme.colors.ink900, textAlign: 'center' },
+  emptySub: { fontSize: 13, color: theme.colors.ink500, textAlign: 'center', lineHeight: 19 },
+  retryBtn: {
+    marginTop: 10,
+    backgroundColor: theme.colors.brandPrimary,
+    paddingHorizontal: 22,
+    paddingVertical: 10,
+    borderRadius: 12,
+  },
+  retryBtnText: { color: '#FFFFFF', fontWeight: '800', fontSize: 13.5 },
 });

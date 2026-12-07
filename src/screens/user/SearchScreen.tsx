@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Animated,
+  BackHandler,
   FlatList,
   Image,
   ScrollView,
@@ -58,6 +59,14 @@ export default function SearchScreen({ onClose, onSelectRestaurant }: Props) {
     const t = setTimeout(() => inputRef.current?.focus(), 160);
     return () => clearTimeout(t);
   }, [opacityAnim, slideAnim]);
+
+  useEffect(() => {
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      onClose();
+      return true;
+    });
+    return () => sub.remove();
+  }, [onClose]);
 
   const deliveryLat = cart.deliveryAddress?.coordinates?.lat ?? cart.deliveryAddress?.lat;
   const deliveryLng = cart.deliveryAddress?.coordinates?.lng ?? cart.deliveryAddress?.lng;
@@ -228,7 +237,7 @@ export default function SearchScreen({ onClose, onSelectRestaurant }: Props) {
       const r = res.restaurant;
       const isOpen =
         statusMap[r.restaurantId] !== undefined ? statusMap[r.restaurantId] : r.isOpen !== false;
-      const thumb = Array.isArray(r.banner) ? r.banner[0] : r.banner || r.logo;
+      const thumb = r.logo || (Array.isArray(r.banner) ? r.banner[0] : r.banner);
 
       return (
         <TouchableOpacity

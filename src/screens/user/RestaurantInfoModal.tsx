@@ -4,7 +4,7 @@
  *   • Reviews     — star-rating breakdown, user reviews with photos
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -12,12 +12,14 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { appConfig } from '../../config/appConfig';
 import { theme } from '../../theme/tokens';
-import { ClockIcon, StarIcon } from '../../components/SvgIcons';
+import { ChevronLeftIcon, ClockIcon, StarIcon } from '../../components/SvgIcons';
+import { useToast } from '../../context/ToastContext';
 
 interface Restaurant {
   _id: string;
@@ -42,19 +44,47 @@ interface Restaurant {
   }[];
 }
 
+interface ReviewUser {
+  _id?: string;
+  id?: string;
+  name?: string;
+  email?: string;
+  phone?: string;
+  profilePic?: string;
+}
+
 interface ReviewData {
   _id: string;
-  userId: { _id: string; name?: string; profilePic?: string } | string;
+  userId: ReviewUser | string;
+  user?: ReviewUser;
+  customer?: ReviewUser;
+  userName?: string;
+  customerName?: string;
   rating: number;
   comment?: string;
   photos?: string[];
   createdAt: string;
   isVerifiedPurchase?: boolean;
+  reply?: {
+    text?: string;
+    repliedAt?: string;
+  };
+}
+
+interface CurrentUserInfo {
+  id?: string;
+  _id?: string;
+  name?: string;
+  email?: string;
 }
 
 interface Props {
   visible: boolean;
   restaurant: Restaurant;
+  idToken?: string;
+  currentUser?: CurrentUserInfo;
+  initialTab?: 'info' | 'comment';
+  onReviewSubmitted?: () => void;
   onClose: () => void;
 }
 
@@ -87,9 +117,38 @@ function RatingBar({ stars, count, total }: { stars: number; count: number; tota
   );
 }
 
-function ReviewCard({ review }: { review: ReviewData }) {
-  const user = typeof review.userId === 'object' ? review.userId : null;
-  const name = user?.name || 'Anonymous';
+function resolveReviewerName(review: ReviewData, currentUser?: CurrentUserInfo): string {
+  const userObj =
+    (typeof review.userId === 'object' && review.userId !== null ? review.userId : null) ||
+    review.user ||
+    review.customer ||
+    null;
+
+  if (userObj?.name?.trim()) return userObj.name.trim();
+  if (review.userName?.trim()) return review.userName.trim();
+  if (review.customerName?.trim()) return review.customerName.trim();
+
+  const reviewUid =
+    typeof review.userId === 'string'
+      ? review.userId
+      : userObj?._id || userObj?.id;
+  const currentUid = currentUser?.id || currentUser?._id;
+  if (reviewUid && currentUid && String(reviewUid) === String(currentUid)) {
+    if (currentUser?.name?.trim()) return currentUser.name.trim();
+    if (currentUser?.email?.includes('@')) return currentUser.email.split('@')[0];
+  }
+
+  if (userObj?.email?.includes('@')) return userObj.email.split('@')[0];
+  return 'Anonymous';
+}
+
+function ReviewCard({ review, currentUser }: { review: ReviewData; currentUser?: CurrentUserInfo }) {
+  const user =
+    (typeof review.userId === 'object' && review.userId !== null ? review.userId : null) ||
+    review.user ||
+    review.customer ||
+    null;
+  const name = resolveReviewerName(review, currentUser);
   const initials = name.charAt(0).toUpperCase();
   const date = new Date(review.createdAt);
   const dateStr = `${String(date.getDate()).padStart(2, '0')}/${String(date.getMonth() + 1).padStart(2, '0')}/${date.getFullYear()}`;
@@ -131,6 +190,20 @@ function ReviewCard({ review }: { review: ReviewData }) {
           </View>
         </View>
       )}
+
+      {review.reply?.text ? (
+        <View style={s.replyBox}>
+          <View style={s.replyHeader}>
+            <Text style={s.replyLabel}>Restaurant Reply</Text>
+            {review.reply.repliedAt ? (
+              <Text style={s.replyDate}>
+                {new Date(review.reply.repliedAt).toLocaleDateString('en-GB')}
+              </Text>
+            ) : null}
+          </View>
+          <Text style={s.replyText}>{review.reply.text}</Text>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -145,37 +218,115 @@ const DAY_LABELS: Record<string, string> = {
   SUN: 'Sunday',
 };
 
-export default function RestaurantInfoModal({ visible, restaurant, onClose }: Props) {
-  const [tab, setTab] = useState<Tab>('info');
+export default function RestaurantInfoModal({
+  visible,
+  restaurant,
+  idToken,
+  currentUser,
+  initialTab = 'info',
+  onReviewSubmitted,
+  onClose,
+}: Props) {
+  const { showToast } = useToast();
+  const [tab, setTab] = useState<Tab>(initialTab);
   const [reviews, setReviews] = useState<ReviewData[]>([]);
   const [loadingReviews, setLoadingReviews] = useState(false);
   const [ratingBreakdown, setRatingBreakdown] = useState<number[]>([0, 0, 0, 0, 0]);
   const [filterType, setFilterType] = useState<string>('all');
 
+  // Write a Review state
+  const [composerOpen, setComposerOpen] = useState(false);
+  const [newRating, setNewRating] = useState(0);
+  const [newComment, setNewComment] = useState('');
+  const [submittingReview, setSubmittingReview] = useState(false);
+
+  useEffect(() => {
+    if (visible) {
+      setTab(initialTab);
+    } else {
+      setComposerOpen(false);
+    }
+  }, [visible, initialTab]);
+
+  const fetchReviews = useCallback(async () => {
+    setLoadingReviews(true);
+    try {
+      const targetId = restaurant.restaurantId || restaurant._id;
+      const res = await fetch(`${appConfig.apiBaseUrl}/api/reviews/${targetId}`);
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.message || 'Failed to load reviews');
+      const revs: ReviewData[] = Array.isArray(json?.reviews)
+        ? json.reviews
+        : Array.isArray(json?.data)
+        ? json.data
+        : Array.isArray(json)
+        ? json
+        : [];
+      setReviews(revs);
+
+      const bd = [0, 0, 0, 0, 0];
+      for (const r of revs) {
+        if (r.rating >= 1 && r.rating <= 5) bd[r.rating - 1]++;
+      }
+      setRatingBreakdown(bd);
+    } catch (e) {
+      console.error('[Reviews]', e);
+    } finally {
+      setLoadingReviews(false);
+    }
+  }, [restaurant.restaurantId, restaurant._id]);
+
   useEffect(() => {
     if (!visible || tab !== 'comment') return;
-    (async () => {
-      setLoadingReviews(true);
-      try {
-        const res = await fetch(`${appConfig.apiBaseUrl}/api/reviews/${restaurant.restaurantId}`);
-        const json = await res.json();
-        const revs: ReviewData[] = json.reviews ?? json ?? [];
-        setReviews(revs);
+    fetchReviews();
+  }, [visible, tab, fetchReviews]);
 
-        const bd = [0, 0, 0, 0, 0];
-        for (const r of revs) {
-          if (r.rating >= 1 && r.rating <= 5) bd[r.rating - 1]++;
-        }
-        setRatingBreakdown(bd);
-      } catch (e) {
-        console.error('[Reviews]', e);
-      } finally {
-        setLoadingReviews(false);
+  const handleSubmitReview = async () => {
+    if (!idToken) {
+      showToast({ type: 'warning', title: 'Sign In Required', body: 'Please sign in to post a review.' });
+      return;
+    }
+    if (newRating < 1 || newRating > 5) {
+      showToast({ type: 'warning', title: 'Rating Required', body: 'Please select 1 to 5 stars.' });
+      return;
+    }
+    setSubmittingReview(true);
+    try {
+      const targetId = restaurant.restaurantId || restaurant._id;
+      const res = await fetch(`${appConfig.apiBaseUrl}/api/reviews`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({
+          restaurantId: targetId,
+          rating: newRating,
+          comment: newComment.trim(),
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || json?.success === false) {
+        throw new Error(json?.message || json?.error || 'Could not submit review');
       }
-    })();
-  }, [visible, tab, restaurant.restaurantId]);
+      showToast({ type: 'success', title: 'Review Posted!', body: 'Thank you for sharing your feedback.' });
+      setNewRating(0);
+      setNewComment('');
+      setComposerOpen(false);
+      await fetchReviews();
+      onReviewSubmitted?.();
+    } catch (e: any) {
+      showToast({ type: 'error', title: 'Review Failed', body: e.message || 'Unable to submit review.' });
+    } finally {
+      setSubmittingReview(false);
+    }
+  };
 
   const totalReviews = ratingBreakdown.reduce((a, b) => a + b, 0);
+  const displayRating =
+    totalReviews > 0
+      ? reviews.reduce((sum, r) => sum + Number(r.rating || 0), 0) / totalReviews
+      : Number(restaurant.rating || 0);
   const withPhotos = reviews.filter(r => r.photos && r.photos.length > 0).length;
 
   const filteredReviews = reviews.filter(r => {
@@ -193,7 +344,7 @@ export default function RestaurantInfoModal({ visible, restaurant, onClose }: Pr
         {/* Header */}
         <View style={s.header}>
           <TouchableOpacity onPress={onClose} style={s.headerBack} activeOpacity={0.75}>
-            <Text style={s.headerBackText}>‹</Text>
+            <ChevronLeftIcon size={20} color={theme.colors.ink900} />
           </TouchableOpacity>
           <Text style={s.headerTitle} numberOfLines={1}>
             {restaurant.name}
@@ -314,9 +465,11 @@ export default function RestaurantInfoModal({ visible, restaurant, onClose }: Pr
             {/* Dark Rating Hero Card */}
             <View style={s.ratingHeroCard}>
               <View style={s.ratingHeroLeft}>
-                <Text style={s.ratingBig}>{Number(restaurant.rating || 0).toFixed(1)}</Text>
-                <StarRow rating={restaurant.rating || 0} size={15} />
-                <Text style={s.ratingTotalSub}>{totalReviews} reviews</Text>
+                <Text style={s.ratingBig}>{displayRating.toFixed(1)}</Text>
+                <StarRow rating={displayRating} size={15} />
+                <Text style={s.ratingTotalSub}>
+                  {totalReviews} {totalReviews === 1 ? 'review' : 'reviews'}
+                </Text>
               </View>
               <View style={s.ratingHeroRight}>
                 {[5, 4, 3, 2, 1].map(star => (
@@ -329,6 +482,70 @@ export default function RestaurantInfoModal({ visible, restaurant, onClose }: Pr
                 ))}
               </View>
             </View>
+
+            {/* Write a Review Toggle & Composer */}
+            {!!idToken && (
+              <View style={s.writeReviewSection}>
+                <TouchableOpacity
+                  style={s.writeReviewToggle}
+                  onPress={() => setComposerOpen(o => !o)}
+                  activeOpacity={0.85}
+                >
+                  <Text style={s.writeReviewToggleText}>
+                    {composerOpen ? 'Cancel Review' : '★  Write a Review'}
+                  </Text>
+                </TouchableOpacity>
+
+                {composerOpen && (
+                  <View style={s.composerCard}>
+                    <Text style={s.composerTitle}>Rate your experience</Text>
+                    <View style={s.composerStarsRow}>
+                      {[1, 2, 3, 4, 5].map(star => (
+                        <TouchableOpacity
+                          key={star}
+                          onPress={() => setNewRating(star)}
+                          activeOpacity={0.75}
+                          style={s.composerStarBtn}
+                        >
+                          <StarIcon
+                            size={28}
+                            color={star <= newRating ? theme.colors.brandPrimary : '#D4D4D8'}
+                          />
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                    <TextInput
+                      value={newComment}
+                      onChangeText={setNewComment}
+                      placeholder="Share your thoughts on food quality, taste, and packaging..."
+                      placeholderTextColor={theme.colors.ink400}
+                      multiline
+                      maxLength={1000}
+                      style={s.composerInput}
+                      textAlignVertical="top"
+                    />
+                    <View style={s.composerFooter}>
+                      <Text style={s.composerCharCount}>{newComment.length}/1000</Text>
+                      <TouchableOpacity
+                        style={[
+                          s.composerSubmitBtn,
+                          (newRating === 0 || submittingReview) && s.composerSubmitDisabled,
+                        ]}
+                        onPress={handleSubmitReview}
+                        disabled={newRating === 0 || submittingReview}
+                        activeOpacity={0.85}
+                      >
+                        {submittingReview ? (
+                          <ActivityIndicator color="#FFFFFF" size="small" />
+                        ) : (
+                          <Text style={s.composerSubmitText}>Submit Review</Text>
+                        )}
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                )}
+              </View>
+            )}
 
             {/* Filter Chips */}
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.filterChipsRow}>
@@ -373,7 +590,7 @@ export default function RestaurantInfoModal({ visible, restaurant, onClose }: Pr
                 <Text style={s.emptyReviewsSub}>Be the first to rate this restaurant after ordering.</Text>
               </View>
             ) : (
-              filteredReviews.map(rev => <ReviewCard key={rev._id} review={rev} />)
+              filteredReviews.map(rev => <ReviewCard key={rev._id} review={rev} currentUser={currentUser} />)
             )}
           </ScrollView>
         )}
@@ -594,4 +811,62 @@ const s = StyleSheet.create({
     borderRadius: 999,
   },
   reviewTagText: { fontSize: 10.5, color: theme.colors.brandPrimary, fontWeight: '700' },
+
+  replyBox: {
+    marginTop: 10,
+    backgroundColor: theme.colors.brandCanvasDark,
+    borderRadius: 10,
+    padding: 10,
+    borderLeftWidth: 3,
+    borderLeftColor: theme.colors.brandPrimary,
+  },
+  replyHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
+  replyLabel: { fontSize: 11, fontWeight: '800', color: theme.colors.brandPrimary },
+  replyDate: { fontSize: 10.5, color: theme.colors.ink400, fontWeight: '600' },
+  replyText: { fontSize: 12.5, color: theme.colors.ink700, lineHeight: 18 },
+
+  writeReviewSection: { gap: 10 },
+  writeReviewToggle: {
+    backgroundColor: theme.colors.brandPrimarySoft,
+    borderWidth: 1,
+    borderColor: theme.colors.brandRedBorder,
+    borderRadius: 12,
+    paddingVertical: 11,
+    alignItems: 'center',
+  },
+  writeReviewToggleText: { color: theme.colors.brandPrimary, fontSize: 13.5, fontWeight: '800' },
+  composerCard: {
+    backgroundColor: theme.colors.white,
+    borderRadius: 16,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: theme.colors.lineLight,
+    gap: 10,
+    ...theme.shadow.card,
+  },
+  composerTitle: { fontSize: 14, fontWeight: '800', color: theme.colors.ink900 },
+  composerStarsRow: { flexDirection: 'row', gap: 10, paddingVertical: 4 },
+  composerStarBtn: { padding: 2 },
+  composerInput: {
+    backgroundColor: theme.colors.brandCanvasDark,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: theme.colors.line,
+    padding: 12,
+    minHeight: 86,
+    fontSize: 13.5,
+    color: theme.colors.ink900,
+  },
+  composerFooter: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  composerCharCount: { fontSize: 11, color: theme.colors.ink400, fontWeight: '600' },
+  composerSubmitBtn: {
+    backgroundColor: theme.colors.brandPrimary,
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: 10,
+    minWidth: 124,
+    alignItems: 'center',
+  },
+  composerSubmitDisabled: { backgroundColor: '#FDA4AF' },
+  composerSubmitText: { color: '#FFFFFF', fontSize: 13, fontWeight: '800' },
 });

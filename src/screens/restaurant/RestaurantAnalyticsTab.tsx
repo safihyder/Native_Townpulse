@@ -2,6 +2,7 @@ import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, View, TextInput, Modal, Dimensions, ActivityIndicator, TouchableOpacity, Alert } from 'react-native';
 import { NativeBarChart } from '../../components/NativeBarChart';
 import { NativeLineChart } from '../../components/NativeLineChart';
+import { theme } from '../../theme/tokens';
 
 type Props = {
   dashboard: any;
@@ -381,7 +382,7 @@ export function RestaurantAnalyticsTab({ dashboard, apiFetch }: Props) {
                   setCustomTo(null);
                 }}
               >
-                <Text style={{ color: '#EA580C', fontSize: 12, fontWeight: '800' }}>Reset All</Text>
+                <Text style={{ color: theme.colors.brandPrimary, fontSize: 12, fontWeight: '800' }}>Reset All</Text>
               </TouchableOpacity>
             )}
           </View>
@@ -609,8 +610,8 @@ export function RestaurantAnalyticsTab({ dashboard, apiFetch }: Props) {
             <Text style={[styles.pctNum, { color: '#EF4444' }]}>{rejectedPct}%</Text>
             <Text style={styles.pctLabel}>Rejected ({totalRejected})</Text>
           </View>
-          <View style={[styles.pctPill, { backgroundColor: '#FFF7ED', borderColor: '#FED7AA', borderWidth: 1 }]}>
-            <Text style={[styles.pctNum, { color: '#D97706' }]}>{totalAccepted + totalRejected}</Text>
+          <View style={[styles.pctPill, { backgroundColor: theme.colors.brandPrimarySoft, borderColor: theme.colors.brandRedBorder, borderWidth: 1 }]}>
+            <Text style={[styles.pctNum, { color: theme.colors.brandPrimary }]}>{totalAccepted + totalRejected}</Text>
             <Text style={styles.pctLabel}>Total</Text>
           </View>
         </View>
@@ -675,7 +676,7 @@ export function RestaurantAnalyticsTab({ dashboard, apiFetch }: Props) {
             <Text style={styles.cardSubtitleBadge}>{'\u20B9'}{gross.toLocaleString('en-IN')}</Text>
           </View>
           <View style={styles.chartBox}>
-            <NativeLineChart data={dailyRev.map((d: any) => ({ label: d.date.slice(5), value: d.revenue }))} height={180} color="#F5A623" />
+            <NativeLineChart data={dailyRev.map((d: any) => ({ label: d.date.slice(5), value: d.revenue }))} height={180} color={theme.colors.brandPrimary} />
           </View>
         </View>
       )}
@@ -684,12 +685,12 @@ export function RestaurantAnalyticsTab({ dashboard, apiFetch }: Props) {
       <View style={styles.card}>
         <Text style={styles.cardTitle}>Performance Metrics</Text>
         <View style={styles.statGrid}>
-          <StatCard label="Total Orders" value={`${totalOrders}`} bg="#FFF7ED" accent="#EA580C" />
-          <StatCard label="Commission" value={`${commRate}%`} bg="#FEF2F2" accent="#EF4444" />
-          <StatCard label="Rating" value={`${dashboard?.rating ?? 0} ★`} bg="#FFFBEB" accent="#CA8A04" />
-          <StatCard label="Reviews" value={`${dashboard?.numReviews ?? 0}`} bg="#F5F3FF" accent="#7C3AED" />
+          <StatCard label="Total Orders" value={`${totalOrders}`} bg={theme.colors.brandPrimarySoft} accent={theme.colors.brandPrimary} />
+          <StatCard label="Commission" value={`${commRate}%`} bg={theme.colors.lineLight} accent={theme.colors.dark} />
+          <StatCard label="Rating" value={`${dashboard?.rating ?? 0} ★`} bg={theme.colors.brandPrimarySoft} accent={theme.colors.brandPrimary} />
+          <StatCard label="Reviews" value={`${dashboard?.numReviews ?? 0}`} bg={theme.colors.lineLight} accent={theme.colors.dark} />
           <StatCard label="Avg Prep Time" value={dashboard?.averagePrepMinutes != null ? `${dashboard.averagePrepMinutes} min` : '--'} bg="#ECFDF5" accent="#16A34A" />
-          <StatCard label="Avg Order Value" value={`\u20B9${avgOrderValue}`} bg="#EFF6FF" accent="#2563EB" />
+          <StatCard label="Avg Order Value" value={`\u20B9${avgOrderValue}`} bg={theme.colors.brandPrimarySoft} accent={theme.colors.brandPrimary} />
         </View>
       </View>
 
@@ -733,7 +734,7 @@ export function RestaurantAnalyticsTab({ dashboard, apiFetch }: Props) {
       <Modal visible={isApplyingFilter} transparent animationType="fade">
         <View style={styles.applyingOverlay}>
           <View style={styles.applyingCard}>
-            <ActivityIndicator size="large" color="#F5A623" />
+            <ActivityIndicator size="large" color={theme.colors.brandPrimary} />
             <Text style={styles.applyingTitle}>Applying Filter</Text>
             <Text style={styles.applyingSub}>Generating charts for {orderHistory.length} orders...</Text>
           </View>
@@ -789,7 +790,7 @@ function PieChart({ accepted, rejected }: { accepted: number; rejected: number }
         <View style={{ width: 120, height: 120, borderRadius: 60, borderWidth: 18, borderColor: '#EF4444' }} />
         <View style={{ position: 'absolute', width: 120, height: 120, borderRadius: 60, borderWidth: 18, borderColor: '#22C55E', borderRightColor: 'transparent', borderBottomColor: accepted >= 50 ? '#22C55E' : 'transparent', transform: [{ rotate: `-90deg` }], opacity: accepted / 100 + 0.2 }} />
         <View style={{ position: 'absolute', alignItems: 'center' }}>
-          <Text style={{ fontSize: 24, fontWeight: '900', color: '#F5A623' }}>{accepted}%</Text>
+          <Text style={{ fontSize: 24, fontWeight: '900', color: theme.colors.brandPrimary }}>{accepted}%</Text>
           <Text style={{ fontSize: 10, color: '#6B7280' }}>Accepted</Text>
         </View>
       </View>
@@ -813,15 +814,13 @@ function PieChart({ accepted, rejected }: { accepted: number; rejected: number }
 const styles = StyleSheet.create({
   scroll: { padding: 16, paddingBottom: 32 },
   heroCard: {
-    backgroundColor: '#1C2434',
+    backgroundColor: theme.colors.dark,
     borderRadius: 20,
     padding: 18,
     marginBottom: 14,
-    elevation: 4,
-    shadowColor: '#1C2434',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.18,
-    shadowRadius: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(225,29,72,0.28)',
+    ...theme.shadow.card,
   },
   heroTopRow: {
     flexDirection: 'row',
@@ -830,35 +829,35 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   heroTitle: { color: '#FFFFFF', fontSize: 19, fontWeight: '900' },
-  heroSub: { color: '#9CA3AF', fontSize: 12, marginTop: 3, fontWeight: '600' },
+  heroSub: { color: '#A1A1AA', fontSize: 12, marginTop: 3, fontWeight: '600' },
   heroFilterBtn: {
-    backgroundColor: 'rgba(255,255,255,0.12)',
+    backgroundColor: theme.colors.darkElevated,
     paddingHorizontal: 13,
     paddingVertical: 8,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.16)',
+    borderColor: 'rgba(255,255,255,0.12)',
   },
   heroFilterBtnActive: {
-    backgroundColor: '#F5A623',
-    borderColor: '#F5A623',
+    backgroundColor: theme.colors.brandPrimary,
+    borderColor: theme.colors.brandPrimary,
   },
   heroFilterText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
   heroMetricsRow: {
     flexDirection: 'row',
-    backgroundColor: 'rgba(255,255,255,0.07)',
+    backgroundColor: 'rgba(255,255,255,0.06)',
     borderRadius: 14,
     paddingVertical: 12,
     paddingHorizontal: 10,
     alignItems: 'center',
   },
   heroMetricBox: { flex: 1, alignItems: 'center' },
-  heroMetricLabel: { color: '#9CA3AF', fontSize: 9, fontWeight: '800', letterSpacing: 0.6 },
+  heroMetricLabel: { color: '#A1A1AA', fontSize: 9, fontWeight: '800', letterSpacing: 0.6 },
   heroMetricValue: { color: '#FFFFFF', fontSize: 17, fontWeight: '900', marginTop: 4 },
   heroDivider: { width: 1, height: 28, backgroundColor: 'rgba(255,255,255,0.12)' },
   cardSubtitleBadge: {
-    backgroundColor: '#FFF7ED',
-    color: '#D97706',
+    backgroundColor: theme.colors.brandPrimarySoft,
+    color: theme.colors.brandPrimary,
     fontSize: 11,
     fontWeight: '800',
     paddingHorizontal: 10,
@@ -884,59 +883,55 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   rankText: { fontSize: 11, fontWeight: '900' },
-  listRev: { color: '#1C2434', fontSize: 14, fontWeight: '800', marginLeft: 8 },
+  listRev: { color: theme.colors.ink900, fontSize: 14, fontWeight: '800', marginLeft: 8 },
   itemBarTrack: {
     height: 5,
-    backgroundColor: '#F3F4F6',
+    backgroundColor: theme.colors.lineLight,
     borderRadius: 999,
     marginTop: 6,
     overflow: 'hidden',
   },
   itemBarFill: {
     height: '100%',
-    backgroundColor: '#F5A623',
+    backgroundColor: theme.colors.brandPrimary,
     borderRadius: 999,
   },
   card: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 16,
+    backgroundColor: theme.colors.white,
+    borderRadius: 18,
     padding: 18,
     marginBottom: 12,
     borderWidth: 1,
-    borderColor: '#F3F4F6',
-    elevation: 2,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.04,
-    shadowRadius: 8,
+    borderColor: theme.colors.lineLight,
+    ...theme.shadow.card,
   },
   cardHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 },
-  cardTitle: { color: '#1C2434', fontSize: 16, fontWeight: '800', marginBottom: 12, flexShrink: 1 },
-  dropdownBtn: { backgroundColor: '#F7F8FA', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10, borderWidth: 1, borderColor: '#F3F4F6' },
-  dropdownBtnText: { color: '#6B7280', fontSize: 12, fontWeight: '700' },
-  dropdown: { position: 'absolute', top: 36, right: 0, backgroundColor: '#FFF', borderRadius: 12, borderWidth: 1, borderColor: '#F3F4F6', shadowColor: '#000', shadowOpacity: 0.1, shadowRadius: 8, elevation: 8, zIndex: 99, minWidth: 140 },
+  cardTitle: { color: theme.colors.ink900, fontSize: 16, fontWeight: '900', marginBottom: 12, flexShrink: 1 },
+  dropdownBtn: { backgroundColor: theme.colors.brandCanvasDark, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10, borderWidth: 1, borderColor: theme.colors.lineLight },
+  dropdownBtnText: { color: theme.colors.ink500, fontSize: 12, fontWeight: '700' },
+  dropdown: { position: 'absolute', top: 36, right: 0, backgroundColor: theme.colors.white, borderRadius: 12, borderWidth: 1, borderColor: theme.colors.lineLight, shadowColor: '#000', shadowOpacity: 0.1, shadowRadius: 8, elevation: 8, zIndex: 99, minWidth: 140 },
   dropdownItem: { paddingVertical: 10, paddingHorizontal: 14 },
-  dropdownItemText: { color: '#374151', fontSize: 13, fontWeight: '600' },
+  dropdownItemText: { color: theme.colors.ink900, fontSize: 13, fontWeight: '700' },
   pctRow: { flexDirection: 'row', gap: 8 },
   pctPill: { flex: 1, borderRadius: 14, padding: 10, alignItems: 'center', gap: 2 },
   pctNum: { fontSize: 20, fontWeight: '900' },
-  pctLabel: { color: '#9CA3AF', fontSize: 10, fontWeight: '700' },
-  chartBox: { backgroundColor: '#FAFAFA', borderRadius: 14, padding: 16, borderWidth: 1, borderColor: '#F3F4F6' },
+  pctLabel: { color: theme.colors.ink500, fontSize: 10, fontWeight: '700' },
+  chartBox: { backgroundColor: theme.colors.brandCanvasDark, borderRadius: 14, padding: 16, borderWidth: 1, borderColor: theme.colors.lineLight },
   statGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   statCard: { width: '48%', flexGrow: 1, padding: 12, borderRadius: 14, alignItems: 'center', gap: 2 },
   statValue: { fontSize: 18, fontWeight: '900' },
-  statLabel: { color: '#9CA3AF', fontSize: 9, fontWeight: '700', textTransform: 'uppercase', marginTop: 2, textAlign: 'center' },
-  listRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: '#F3F4F6' },
-  listDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#F5A623' },
-  listMain: { color: '#1C2434', fontSize: 15, fontWeight: '700' },
-  listSub: { color: '#9CA3AF', fontSize: 12, marginTop: 2 },
-  muted: { color: '#9CA3AF', fontStyle: 'italic', fontSize: 13 },
-  filterLabel: { color: '#1C2434', fontSize: 13, fontWeight: '800', marginTop: 12, marginBottom: 8 },
+  statLabel: { color: theme.colors.ink500, fontSize: 9, fontWeight: '700', textTransform: 'uppercase', marginTop: 2, textAlign: 'center' },
+  listRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: theme.colors.lineLight },
+  listDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: theme.colors.brandPrimary },
+  listMain: { color: theme.colors.ink900, fontSize: 15, fontWeight: '700' },
+  listSub: { color: theme.colors.ink400, fontSize: 12, marginTop: 2 },
+  muted: { color: theme.colors.ink400, fontStyle: 'italic', fontSize: 13 },
+  filterLabel: { color: theme.colors.ink900, fontSize: 13, fontWeight: '800', marginTop: 12, marginBottom: 8 },
   filterRow: { flexDirection: 'row' },
-  filterChip: { backgroundColor: '#F3F4F6', paddingHorizontal: 16, paddingVertical: 8, borderRadius: 20, marginRight: 8 },
-  filterChipActive: { backgroundColor: '#EA580C' },
-  filterChipText: { color: '#4B5563', fontSize: 12, fontWeight: '700' },
-  filterChipTextActive: { color: '#FFF' },
+  filterChip: { backgroundColor: theme.colors.lineLight, paddingHorizontal: 16, paddingVertical: 8, borderRadius: 20, marginRight: 8 },
+  filterChipActive: { backgroundColor: theme.colors.brandPrimary },
+  filterChipText: { color: theme.colors.ink700, fontSize: 12, fontWeight: '700' },
+  filterChipTextActive: { color: '#FFFFFF' },
 
   // Custom Date Picker
   customDateRow: {
@@ -949,18 +944,18 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFF7ED',
+    backgroundColor: theme.colors.brandPrimarySoft,
     borderWidth: 1.5,
-    borderColor: '#F5A623',
+    borderColor: theme.colors.brandPrimary,
     borderRadius: 14,
     paddingVertical: 10,
     paddingHorizontal: 12,
     gap: 8,
   },
   datePickerIcon: { fontSize: 18 },
-  datePickerHint: { color: '#9CA3AF', fontSize: 10, fontWeight: '700', textTransform: 'uppercase' },
-  datePickerValue: { color: '#1C2434', fontSize: 13, fontWeight: '800', marginTop: 1 },
-  datePickerDash: { color: '#D97706', fontSize: 16, fontWeight: '800' },
+  datePickerHint: { color: theme.colors.ink400, fontSize: 10, fontWeight: '700', textTransform: 'uppercase' },
+  datePickerValue: { color: theme.colors.ink900, fontSize: 13, fontWeight: '800', marginTop: 1 },
+  datePickerDash: { color: theme.colors.brandPrimary, fontSize: 16, fontWeight: '800' },
 
   // Calendar Modal
   calOverlay: {
@@ -988,21 +983,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 16,
   },
-  calTitle: { color: '#1C2434', fontSize: 17, fontWeight: '900' },
-  calClose: { color: '#9CA3AF', fontSize: 20, fontWeight: '700', padding: 4 },
+  calTitle: { color: theme.colors.ink900, fontSize: 17, fontWeight: '900' },
+  calClose: { color: theme.colors.ink400, fontSize: 20, fontWeight: '700', padding: 4 },
   calMonthNav: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     marginBottom: 14,
-    backgroundColor: '#FFF7ED',
+    backgroundColor: theme.colors.brandPrimarySoft,
     borderRadius: 12,
     paddingVertical: 8,
     paddingHorizontal: 6,
   },
   calNavBtn: { padding: 8, borderRadius: 10 },
-  calNavText: { color: '#D97706', fontSize: 14, fontWeight: '800' },
-  calMonthLabel: { color: '#1C2434', fontSize: 15, fontWeight: '800' },
+  calNavText: { color: theme.colors.brandPrimary, fontSize: 14, fontWeight: '800' },
+  calMonthLabel: { color: theme.colors.ink900, fontSize: 15, fontWeight: '800' },
   calDaysHeader: {
     flexDirection: 'row',
     marginBottom: 4,
@@ -1010,7 +1005,7 @@ const styles = StyleSheet.create({
   calDayHeaderText: {
     flex: 1,
     textAlign: 'center',
-    color: '#9CA3AF',
+    color: theme.colors.ink400,
     fontSize: 11,
     fontWeight: '800',
     textTransform: 'uppercase',
@@ -1027,19 +1022,19 @@ const styles = StyleSheet.create({
     borderRadius: 12,
   },
   calCellInRange: {
-    backgroundColor: 'rgba(245,166,35,0.10)',
+    backgroundColor: theme.colors.brandPrimarySoft,
   },
   calCellSelected: {
-    backgroundColor: '#F5A623',
+    backgroundColor: theme.colors.brandPrimary,
     borderRadius: 12,
     elevation: 2,
-    shadowColor: '#F5A623',
+    shadowColor: theme.colors.brandPrimary,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.3,
     shadowRadius: 4,
   },
   calCellText: {
-    color: '#1C2434',
+    color: theme.colors.ink900,
     fontSize: 14,
     fontWeight: '600',
   },
@@ -1051,19 +1046,19 @@ const styles = StyleSheet.create({
     fontWeight: '900',
   },
   calCellTextToday: {
-    color: '#F5A623',
+    color: theme.colors.brandPrimary,
     fontWeight: '900',
   },
   calSummary: {
     marginTop: 14,
-    backgroundColor: '#FFF7ED',
+    backgroundColor: theme.colors.brandPrimarySoft,
     borderRadius: 12,
     paddingVertical: 10,
     paddingHorizontal: 14,
     alignItems: 'center',
   },
   calSummaryText: {
-    color: '#D97706',
+    color: theme.colors.brandPrimary,
     fontSize: 13,
     fontWeight: '800',
   },
@@ -1088,13 +1083,13 @@ const styles = StyleSheet.create({
   },
   applyingTitle: {
     marginTop: 16,
-    color: '#1C2434',
+    color: theme.colors.ink900,
     fontSize: 16,
     fontWeight: '800',
   },
   applyingSub: {
     marginTop: 4,
-    color: '#6B7280',
+    color: theme.colors.ink500,
     fontSize: 13,
   },
 });

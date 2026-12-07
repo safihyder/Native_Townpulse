@@ -71,8 +71,17 @@ export function ConfirmDialog({
               opacity: opacityAnim,
             },
           ]}>
+          <View style={[styles.iconBadge, destructive ? styles.iconBadgeDanger : styles.iconBadgeDark]}>
+            <Text style={[styles.iconBadgeText, destructive && { color: theme.colors.brandPrimary }]}>
+              {destructive ? '!' : '?'}
+            </Text>
+          </View>
           <Text style={styles.title}>{title}</Text>
-          {message ? <Text style={styles.message}>{message}</Text> : null}
+          {message ? (
+            <Text style={styles.message} numberOfLines={3} ellipsizeMode="tail">
+              {message}
+            </Text>
+          ) : null}
 
           <View style={styles.buttonRow}>
             <Pressable
@@ -120,38 +129,62 @@ const styles = StyleSheet.create({
   },
   dialog: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    paddingTop: 28,
-    paddingBottom: 20,
-    paddingHorizontal: 24,
+    borderRadius: 22,
+    paddingTop: 24,
+    paddingBottom: 18,
+    paddingHorizontal: 20,
     width: '100%',
-    maxWidth: 340,
+    maxWidth: 330,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: theme.colors.lineLight,
     ...theme.shadow.card,
     elevation: 12,
   },
+  iconBadge: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  iconBadgeDanger: {
+    backgroundColor: theme.colors.brandPrimarySoft,
+    borderWidth: 1,
+    borderColor: theme.colors.brandRedBorder,
+  },
+  iconBadgeDark: {
+    backgroundColor: theme.colors.dark,
+  },
+  iconBadgeText: {
+    fontSize: 20,
+    fontWeight: '900',
+    color: '#FFFFFF',
+  },
   title: {
-    fontSize: 18,
-    fontWeight: '700',
+    fontSize: 17.5,
+    fontWeight: '900',
     color: theme.colors.ink900,
     textAlign: 'center',
-    marginBottom: 8,
+    marginBottom: 6,
   },
   message: {
-    fontSize: 14,
+    fontSize: 13.5,
     color: theme.colors.ink500,
     textAlign: 'center',
-    lineHeight: 20,
-    marginBottom: 4,
+    lineHeight: 19,
   },
   buttonRow: {
     flexDirection: 'row',
-    gap: 12,
-    marginTop: 20,
+    gap: 10,
+    marginTop: 18,
+    width: '100%',
   },
   btn: {
     flex: 1,
-    paddingVertical: 14,
-    borderRadius: 14,
+    paddingVertical: 13,
+    borderRadius: 13,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -163,22 +196,22 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.lineLight,
   },
   confirmBtn: {
-    backgroundColor: theme.colors.brandPrimary,
+    backgroundColor: theme.colors.dark,
   },
   destructiveBtn: {
-    backgroundColor: '#FEE2E2',
+    backgroundColor: theme.colors.brandPrimary,
   },
   cancelText: {
-    fontSize: 15,
-    fontWeight: '600',
+    fontSize: 14.5,
+    fontWeight: '700',
     color: theme.colors.ink700,
   },
   confirmText: {
-    fontSize: 15,
-    fontWeight: '700',
+    fontSize: 14.5,
+    fontWeight: '800',
     color: '#FFFFFF',
   },
   destructiveText: {
-    color: '#DC2626',
+    color: '#FFFFFF',
   },
 });

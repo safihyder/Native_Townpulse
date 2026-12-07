@@ -69,14 +69,18 @@ export function PaymentFailedModal({ visible, onRetry, onCloseAndLeaveCart }: Pr
           </View>
 
           {/* Heading & Description */}
-          <Text style={styles.title}>Your Payment Was Unsuccessful</Text>
-          <Text style={styles.message}>
-            We could not complete your online transaction. You can retry paying now, or switch to Cash on Delivery.
+          <Text style={styles.title}>Payment Unsuccessful</Text>
+          <Text style={styles.message} numberOfLines={3}>
+            Could not complete your online payment. Retry now or switch to Cash on Delivery.
           </Text>
 
           {/* Retry Payment Button — leaves user on the cart */}
-          <TouchableOpacity style={styles.retryBtn} onPress={onRetry} activeOpacity={0.8}>
+          <TouchableOpacity style={styles.retryBtn} onPress={onRetry} activeOpacity={0.85}>
             <Text style={styles.retryBtnText}>Retry Payment</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity style={styles.leaveBtn} onPress={onCloseAndLeaveCart} activeOpacity={0.8}>
+            <Text style={styles.leaveBtnText}>Back to Menu</Text>
           </TouchableOpacity>
         </Animated.View>
       </Animated.View>
@@ -94,78 +98,79 @@ const styles = StyleSheet.create({
   },
   dialog: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 24,
-    paddingHorizontal: 24,
-    paddingTop: 28,
-    paddingBottom: 24,
+    borderRadius: 22,
+    paddingHorizontal: 22,
+    paddingTop: 24,
+    paddingBottom: 20,
     width: '100%',
-    maxWidth: 360,
+    maxWidth: 340,
     alignItems: 'center',
     position: 'relative',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.15,
-    shadowRadius: 20,
+    ...theme.shadow.card,
     elevation: 10,
   },
   closeBtn: {
     position: 'absolute',
-    top: 18,
-    right: 18,
+    top: 14,
+    right: 14,
     padding: 6,
-    borderRadius: 20,
-    backgroundColor: '#F3F4F6',
+    borderRadius: 16,
+    backgroundColor: theme.colors.lineLight,
     zIndex: 10,
   },
   iconCircle: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: '#FEF2F2',
+    width: 52,
+    height: 52,
+    borderRadius: 16,
+    backgroundColor: theme.colors.brandPrimarySoft,
     justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: 16,
-    borderWidth: 1.5,
-    borderColor: '#FECACA',
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: theme.colors.brandRedBorder,
   },
   iconText: {
-    fontSize: 30,
-    fontWeight: '800',
-    color: '#DC2626',
+    fontSize: 24,
+    fontWeight: '900',
+    color: theme.colors.brandPrimary,
   },
   title: {
-    fontSize: 20,
+    fontSize: 18,
     fontWeight: '900',
-    color: '#1C2434',
+    color: theme.colors.ink900,
     textAlign: 'center',
-    marginBottom: 8,
-    letterSpacing: 0.2,
+    marginBottom: 6,
   },
   message: {
-    fontSize: 14,
-    color: '#6B7280',
+    fontSize: 13.5,
+    color: theme.colors.ink500,
     textAlign: 'center',
-    lineHeight: 20,
-    marginBottom: 24,
+    lineHeight: 19,
+    marginBottom: 18,
   },
   retryBtn: {
-    backgroundColor: theme.colors.accentOrange || '#F5A623',
-    height: 52,
-    borderRadius: 14,
+    backgroundColor: theme.colors.brandPrimary,
+    height: 48,
+    borderRadius: 13,
     justifyContent: 'center',
     alignItems: 'center',
     width: '100%',
-    shadowColor: theme.colors.accentOrange || '#F5A623',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 4,
+    ...theme.shadow.heavy,
   },
   retryBtnText: {
-    color: '#1C2434',
-    fontSize: 16,
-    fontWeight: '800',
-    letterSpacing: 0.3,
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '900',
+  },
+  leaveBtn: {
+    marginTop: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+  },
+  leaveBtnText: {
+    color: theme.colors.ink500,
+    fontSize: 13.5,
+    fontWeight: '700',
   },
 });
 

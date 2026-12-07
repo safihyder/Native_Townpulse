@@ -24,6 +24,7 @@ import {
   ArrowRightIcon,
   CartIcon,
   ChevronDownIcon,
+  ChevronLeftIcon,
   LocationPinIcon,
   ProfileIcon,
   SearchIcon,
@@ -261,7 +262,7 @@ export function UserHomeTab({
   };
 
   const renderRestaurantGridCard = (r: any, idx: number, fullWidth = false) => {
-    const bannerImg = Array.isArray(r.banner) ? r.banner[0] : r.banner;
+    const restaurantImg = r.logo || (Array.isArray(r.banner) ? r.banner[0] : r.banner);
     const isOpen = getIsOpen(r);
     const rId = r.restaurantId || r._id;
     const distLabel = r.distanceKm != null ? `${Number(r.distanceKm).toFixed(1)} km` : null;
@@ -275,8 +276,8 @@ export function UserHomeTab({
         activeOpacity={0.88}
       >
         <View style={s.gridImageWrap}>
-          {bannerImg ? (
-            <Image source={{ uri: bannerImg }} style={s.gridImage} resizeMode="cover" />
+          {restaurantImg ? (
+            <Image source={{ uri: restaurantImg }} style={s.gridImage} resizeMode="cover" />
           ) : (
             <LinearGradient colors={[THEME.dark, THEME.darkElevated]} style={s.gridImageFallback}>
               <Text style={s.gridImageLetter}>{(r.name ?? 'R')[0]}</Text>
@@ -582,10 +583,13 @@ export function UserHomeTab({
                 </View>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12 }}>
                   {coupons.slice(0, 6).map((coupon, idx) => {
+                    const used = coupon.usedCount ?? coupon.usageCount ?? 0;
                     const remaining = coupon.usageLimit
-                      ? Math.max(0, coupon.usageLimit - (coupon.usageCount || 0))
+                      ? Math.max(0, coupon.usageLimit - used)
                       : null;
                     const isExhausted = remaining === 0;
+                    const isPercent = coupon.discountType === 'PERCENTAGE' || coupon.type === 'percent';
+                    const discountVal = Number(coupon.discountValue ?? coupon.discount ?? 0);
 
                     return (
                       <View
@@ -594,7 +598,7 @@ export function UserHomeTab({
                       >
                         <View style={s.voucherCardLeft}>
                           <Text style={[s.voucherDiscount, isExhausted && s.voucherDiscountExhausted]}>
-                            {coupon.type === 'percent' ? `${coupon.discount}% OFF` : `₹${coupon.discount} OFF`}
+                            {isPercent ? `${discountVal}% OFF` : `₹${discountVal} OFF`}
                           </Text>
                           <Text style={s.voucherCode} numberOfLines={1}>
                             Code: {coupon.code || 'PROMO'}
@@ -690,7 +694,7 @@ export function UserHomeTab({
         <View style={s.modalRoot}>
           <View style={s.modalHeader}>
             <TouchableOpacity style={s.modalBackBtn} onPress={() => setSeeAllMode(null)}>
-              <Text style={s.modalBackText}>‹</Text>
+              <ChevronLeftIcon size={20} color={THEME.ink} />
             </TouchableOpacity>
             <Text style={s.modalTitle}>
               {seeAllMode === 'restaurants' ? 'All Restaurants' : 'Popular Dishes'}
@@ -1067,7 +1071,6 @@ const s = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  modalBackText: { color: THEME.ink, fontSize: 24, fontWeight: '700', marginTop: -2 },
   modalTitle: { flex: 1, color: THEME.ink, fontSize: 17, fontWeight: '900' },
   modalFilterPill: {
     paddingHorizontal: 12,

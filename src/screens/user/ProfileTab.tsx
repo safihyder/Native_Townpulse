@@ -1,8 +1,14 @@
-import React, { useState } from 'react';
+/**
+ * ProfileTab.tsx — Modern Light Red & Light Black user profile and account menu
+ */
+
+import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  BackHandler,
   Image,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
   TextInput,
@@ -12,9 +18,17 @@ import {
 import { appConfig } from '../../config/appConfig';
 import type { SyncedTownPulseSession } from '../../services/backendAuth';
 import { LocationSelectorModal } from './LocationSelectorModal';
-import { ReceiptIcon, LocationPinIcon, BriefcaseIcon } from '../../components/SvgIcons';
+import {
+  BadgeCheckIcon,
+  BriefcaseIcon,
+  ChevronLeftIcon,
+  LocationPinIcon,
+  ReceiptIcon,
+} from '../../components/SvgIcons';
 import { useToast } from '../../context/ToastContext';
 import { PressableScale } from '../../components/PressableScale';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { theme } from '../../theme/tokens';
 
 type Props = {
   session: SyncedTownPulseSession;
@@ -25,27 +39,55 @@ type Props = {
   onBackToHome: () => void;
 };
 
-export default function ProfileTab({ session, onSignOut, onSessionUpdate, onApplyPress, onOpenOrders, onBackToHome }: Props) {
+export default function ProfileTab({
+  session,
+  onSignOut,
+  onSessionUpdate,
+  onApplyPress,
+  onOpenOrders,
+  onBackToHome,
+}: Props) {
   const { showToast } = useToast();
   const [isEditing, setIsEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [locModalVisible, setLocModalVisible] = useState(false);
+  const [logoutConfirmVisible, setLogoutConfirmVisible] = useState(false);
 
   // Form State
   const [name, setName] = useState(session.user.name || '');
   const [email, setEmail] = useState(session.user.email || '');
 
-  // Address state (hidden in new UI, but kept for save functionality)
+  // Address state (kept for save functionality)
   const street = session.user.address?.street || '';
   const city = session.user.address?.city || '';
   const stateStr = session.user.address?.state || '';
   const zipCode = session.user.address?.zipCode || '';
 
-  const getInitials = (n: string) => {
-    return n.split(' ').map(w => w[0]).join('').substring(0, 2).toUpperCase() || '👤';
-  };
+  const getInitials = (n: string) =>
+    n
+      .split(' ')
+      .filter(Boolean)
+      .map(w => w[0])
+      .join('')
+      .substring(0, 2)
+      .toUpperCase() || 'TP';
 
   const joinDate = new Date((session.user as any).createdAt || Date.now()).toLocaleDateString('en-GB');
+
+  useEffect(() => {
+    if (!isEditing) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      setIsEditing(false);
+      return true;
+    });
+    return () => sub.remove();
+  }, [isEditing]);
+
+  const handleCancelEdit = () => {
+    setName(session.user.name || '');
+    setEmail(session.user.email || '');
+    setIsEditing(false);
+  };
 
   const handleSave = async () => {
     if (!name.trim()) {
@@ -62,8 +104,8 @@ export default function ProfileTab({ session, onSignOut, onSessionUpdate, onAppl
           Authorization: `Bearer ${session.idToken}`,
         },
         body: JSON.stringify({
-          name,
-          email,
+          name: name.trim(),
+          email: email.trim(),
           address: { street, city, state: stateStr, zipCode },
         }),
       });
@@ -81,6 +123,7 @@ export default function ProfileTab({ session, onSignOut, onSessionUpdate, onAppl
         },
       });
 
+      showToast({ type: 'success', title: 'Profile Updated', body: 'Your account details have been saved.' });
       setIsEditing(false);
     } catch (err: any) {
       showToast({ type: 'error', title: 'Error', body: err.message });
@@ -89,315 +132,393 @@ export default function ProfileTab({ session, onSignOut, onSessionUpdate, onAppl
     }
   };
 
+  const avatarUrl = session.user.name
+    ? `https://ui-avatars.com/api/?name=${encodeURIComponent(session.user.name)}&background=FFF1F2&color=E11D48&bold=true`
+    : null;
+
   return (
     <View style={st.root}>
-      {/* ── HEADER ───────────────────────────────────────────────────────── */}
-      <View style={st.headerContainer}>
-        <View style={st.headerTopRow}>
-          {isEditing ? (
-            <TouchableOpacity hitSlop={{ top: 20, bottom: 20, left: 20, right: 20 }} onPress={() => setIsEditing(false)} style={st.headerActionLeft}>
-              <Text style={[st.actionIcon, { fontSize: 28, fontWeight: '900', marginTop: -4 }]}>‹</Text>
-            </TouchableOpacity>
-          ) : (
-            <TouchableOpacity hitSlop={{ top: 20, bottom: 20, left: 20, right: 20 }} onPress={onBackToHome} style={st.headerActionLeft}>
-              <Text style={[st.actionIcon, { fontSize: 28, fontWeight: '900', marginTop: -4 }]}>‹</Text>
-            </TouchableOpacity>
-          )}
+      <StatusBar barStyle="dark-content" backgroundColor={theme.colors.white} />
 
-          <Text style={st.headerTitle}>{isEditing ? 'Profile' : 'Menu'}</Text>
+      {/* ── Top Bar ──────────────────────────────────────────────────────── */}
+      <View style={st.header}>
+        <TouchableOpacity
+          hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+          onPress={isEditing ? handleCancelEdit : onBackToHome}
+          style={st.backBtn}
+          activeOpacity={0.75}
+        >
+          <ChevronLeftIcon size={20} color={theme.colors.ink900} />
+        </TouchableOpacity>
 
-          {isEditing ? (
-            <TouchableOpacity hitSlop={{ top: 20, bottom: 20, left: 20, right: 20 }} onPress={() => { }} style={st.headerActionBtn}>
-              <Text style={[st.actionIcon, { fontSize: 22, fontWeight: '800' }]}>✎</Text>
-            </TouchableOpacity>
-          ) : (
-            <TouchableOpacity hitSlop={{ top: 20, bottom: 20, left: 20, right: 20 }} onPress={() => setIsEditing(true)} style={st.headerActionBtn}>
-              <Text style={[st.actionIcon, { fontSize: 26, fontWeight: '900', marginTop: -6, letterSpacing: 2 }]}>⋯</Text>
-            </TouchableOpacity>
-          )}
-        </View>
+        <Text style={st.headerTitle}>{isEditing ? 'Edit Profile' : 'My Profile'}</Text>
 
-        <View style={st.profileInfoRow}>
-          <View style={st.avatar}>
-            <Image
-              source={{ uri: `https://ui-avatars.com/api/?name=${encodeURIComponent(session.user.name)}&background=F3E8FF&color=9333EA` }}
-              style={st.avatarImg}
-            />
-          </View>
-
-          <View style={st.profileTextCol}>
-            <View style={st.nameRow}>
-              <Text style={st.userName}>{session.user.name}</Text>
-              <Text style={st.verifiedBadge}>✔</Text>
-            </View>
-            <Text style={st.joinDate}>{joinDate}</Text>
-          </View>
-
-          {/* Pedestal & Crown Group */}
-          <View style={st.crownGroup}>
-            <View style={st.lightBeam} />
-
-            {/* The 3D CSS Pedestal */}
-            <View style={st.pedestalContainer}>
-              <View style={st.pedestalBody} />
-              <View style={st.pedestalTop} />
-            </View>
-
-            {/* The Crown Image */}
-            <Image
-              source={require('../../assets/images/09f9a17303b4f9923d064b5e070a937cd0bec10d.png')}
-              style={st.crownImg}
-              resizeMode="contain"
-            />
-          </View>
-
-        </View>
-        <View style={st.headerCurve} />
+        <TouchableOpacity
+          hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+          onPress={() => (isEditing ? handleCancelEdit() : setIsEditing(true))}
+          style={st.headerPill}
+          activeOpacity={0.8}
+        >
+          <Text style={st.headerPillText}>{isEditing ? 'Cancel' : 'Edit'}</Text>
+        </TouchableOpacity>
       </View>
 
-      {/* ── CONTENT ──────────────────────────────────────────────────────── */}
-      <ScrollView style={st.content} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+      {/* ── Body ─────────────────────────────────────────────────────────── */}
+      <ScrollView
+        style={st.scroll}
+        contentContainerStyle={st.scrollContent}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+      >
+        {/* Dark #18181B Profile Hero Card */}
+        <View style={st.heroCard}>
+          <View style={st.avatarRing}>
+            {avatarUrl ? (
+              <Image source={{ uri: avatarUrl }} style={st.avatarImg} />
+            ) : (
+              <View style={st.avatarFallback}>
+                <Text style={st.avatarInitials}>{getInitials(session.user.name || '')}</Text>
+              </View>
+            )}
+          </View>
+
+          <View style={st.heroInfo}>
+            <View style={st.heroNameRow}>
+              <Text style={st.heroName} numberOfLines={1}>
+                {session.user.name || 'TownPulse User'}
+              </Text>
+              <BadgeCheckIcon size={17} color={theme.colors.brandRedLight} />
+            </View>
+
+            {!!session.user.phone && <Text style={st.heroSub}>{session.user.phone}</Text>}
+            {!!session.user.email && (
+              <Text style={st.heroSub} numberOfLines={1}>
+                {session.user.email}
+              </Text>
+            )}
+
+            <View style={st.memberBadge}>
+              <Text style={st.memberBadgeText}>Member since {joinDate}</Text>
+            </View>
+          </View>
+        </View>
 
         {isEditing ? (
-          <View style={st.formContainer}>
+          /* ── Edit Profile Form Card ─────────────────────────────────── */
+          <View style={st.sectionCard}>
+            <Text style={st.sectionHeading}>Account Details</Text>
+
             <View style={st.inputGroup}>
-              <Text style={st.label}>Name</Text>
-              <TextInput style={st.input} value={name} onChangeText={setName} />
+              <Text style={st.label}>Full Name</Text>
+              <TextInput
+                style={st.input}
+                value={name}
+                onChangeText={setName}
+                placeholder="Enter your name"
+                placeholderTextColor={theme.colors.ink400}
+              />
             </View>
 
             <View style={st.inputGroup}>
-              <Text style={st.label}>Phone</Text>
-              <TextInput style={[st.input, { color: '#111' }]} value={session.user.phone} editable={false} />
+              <View style={st.labelRow}>
+                <Text style={st.label}>Phone Number</Text>
+                <View style={st.verifiedTag}>
+                  <Text style={st.verifiedTagText}>Verified</Text>
+                </View>
+              </View>
+              <TextInput
+                style={[st.input, st.inputReadOnly]}
+                value={session.user.phone || ''}
+                editable={false}
+              />
             </View>
 
             <View style={st.inputGroup}>
-              <Text style={st.label}>Email</Text>
-              <TextInput style={st.input} value={email} onChangeText={setEmail} keyboardType="email-address" autoCapitalize="none" />
+              <Text style={st.label}>Email Address</Text>
+              <TextInput
+                style={st.input}
+                value={email}
+                onChangeText={setEmail}
+                placeholder="Enter your email"
+                placeholderTextColor={theme.colors.ink400}
+                keyboardType="email-address"
+                autoCapitalize="none"
+              />
             </View>
-
           </View>
         ) : (
-          <View style={st.menuContainer}>
+          /* ── Account Menu Card ──────────────────────────────────────── */
+          <>
+            <Text style={st.sectionLabel}>ACCOUNT & PREFERENCES</Text>
+            <View style={st.menuCard}>
+              <TouchableOpacity style={st.menuRow} onPress={onOpenOrders} activeOpacity={0.75}>
+                <View style={st.menuIconBadge}>
+                  <ReceiptIcon size={20} color={theme.colors.brandPrimary} />
+                </View>
+                <View style={st.menuTextCol}>
+                  <Text style={st.menuTitle}>Your Orders</Text>
+                  <Text style={st.menuSub}>Track active & past orders</Text>
+                </View>
+                <Text style={st.chevron}>›</Text>
+              </TouchableOpacity>
 
-            <TouchableOpacity style={st.menuRow} onPress={onOpenOrders} activeOpacity={0.7}>
-              <View style={st.menuIconWrap}><ReceiptIcon size={24} color="#D97706" /></View>
-              <Text style={st.menuText}>Your order</Text>
-              <Text style={st.chevron}>›</Text>
-            </TouchableOpacity>
+              <View style={st.rowDivider} />
 
-            <TouchableOpacity style={st.menuRow} onPress={() => setLocModalVisible(true)} activeOpacity={0.7}>
-              <View style={st.menuIconWrap}><LocationPinIcon size={26} color="#EF4444" /></View>
-              <Text style={st.menuText}>Saved Address</Text>
-              <Text style={st.chevron}>›</Text>
-            </TouchableOpacity>
+              <TouchableOpacity
+                style={st.menuRow}
+                onPress={() => setLocModalVisible(true)}
+                activeOpacity={0.75}
+              >
+                <View style={st.menuIconBadge}>
+                  <LocationPinIcon size={20} color={theme.colors.brandPrimary} />
+                </View>
+                <View style={st.menuTextCol}>
+                  <Text style={st.menuTitle}>Saved Addresses</Text>
+                  <Text style={st.menuSub}>Manage delivery locations</Text>
+                </View>
+                <Text style={st.chevron}>›</Text>
+              </TouchableOpacity>
 
-            <TouchableOpacity style={st.menuRow} onPress={onApplyPress} activeOpacity={0.7}>
-              <View style={st.menuIconWrap}><BriefcaseIcon size={24} color="#8B5CF6" /></View>
-              <Text style={st.menuText}>Partner with TownPulse</Text>
-              <Text style={st.chevron}>›</Text>
-            </TouchableOpacity>
+              <View style={st.rowDivider} />
 
-          </View>
+              <TouchableOpacity style={st.menuRow} onPress={onApplyPress} activeOpacity={0.75}>
+                <View style={[st.menuIconBadge, { backgroundColor: theme.colors.dark }]}>
+                  <BriefcaseIcon size={19} color="#FFFFFF" />
+                </View>
+                <View style={st.menuTextCol}>
+                  <Text style={st.menuTitle}>Partner with TownPulse</Text>
+                  <Text style={st.menuSub}>Register a restaurant or rider profile</Text>
+                </View>
+                <Text style={st.chevron}>›</Text>
+              </TouchableOpacity>
+            </View>
+          </>
         )}
-
-        <View style={{ height: 60 }} />
       </ScrollView>
 
-      {/* ── FOOTER ───────────────────────────────────────────────────────── */}
+      {/* ── Footer ───────────────────────────────────────────────────────── */}
       <View style={st.footer}>
         {isEditing ? (
-          <PressableScale onPress={handleSave} disabled={saving} style={st.editBtn}>
-            {saving ? <ActivityIndicator color="#111" /> : <Text style={st.editBtnText}>✎ Edit</Text>}
+          <PressableScale onPress={handleSave} disabled={saving} style={st.saveBtn}>
+            {saving ? (
+              <ActivityIndicator color="#FFFFFF" />
+            ) : (
+              <Text style={st.saveBtnText}>Save Changes</Text>
+            )}
           </PressableScale>
         ) : (
-          <TouchableOpacity style={st.logOutBtn} onPress={onSignOut}>
+          <TouchableOpacity
+            style={st.logOutBtn}
+            onPress={() => setLogoutConfirmVisible(true)}
+            activeOpacity={0.82}
+          >
             <Text style={st.logOutText}>Log Out</Text>
           </TouchableOpacity>
         )}
       </View>
 
-      {/* ── MODALS ───────────────────────────────────────────────────────── */}
+      {/* ── Modals ───────────────────────────────────────────────────────── */}
       <LocationSelectorModal
         visible={locModalVisible}
         idToken={session.idToken}
         onClose={() => setLocModalVisible(false)}
         onSelect={() => {
-          // Address saves in backend automatically. Close modal and sync session.
           setLocModalVisible(false);
-          // Optional: Re-fetch session to reflect new default address if needed.
         }}
+      />
+
+      <ConfirmDialog
+        visible={logoutConfirmVisible}
+        title="Log Out?"
+        message="You will need to sign in again to place orders and view your account."
+        confirmLabel="Log Out"
+        destructive
+        onConfirm={() => {
+          setLogoutConfirmVisible(false);
+          onSignOut();
+        }}
+        onCancel={() => setLogoutConfirmVisible(false)}
       />
     </View>
   );
 }
 
 const st = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#F9FAFB' },
+  root: { flex: 1, backgroundColor: theme.colors.brandCanvasDark },
 
-  // Header
-  headerContainer: {
-    backgroundColor: '#374151', // Darker slate grey background
-    paddingTop: 50,
-    paddingHorizontal: 20,
-    paddingBottom: 40,
-    position: 'relative',
-    zIndex: 1,
-  },
-  headerCurve: {
-    position: 'absolute',
-    bottom: -30,
-    left: 0,
-    right: 0,
-    height: 60,
-    backgroundColor: '#374151',
-    borderBottomLeftRadius: 120,
-    borderBottomRightRadius: 120,
-    transform: [{ scaleX: 1.5 }],
-  },
-  headerTopRow: {
+  header: {
     flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 48,
+    paddingHorizontal: 16,
+    paddingBottom: 14,
+    backgroundColor: theme.colors.white,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.lineLight,
+  },
+  backBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: theme.colors.lineLight,
     justifyContent: 'center',
     alignItems: 'center',
-    marginBottom: 32,
-    position: 'relative',
-    height: 40,
   },
-  headerTitle: { color: '#FFF', fontSize: 18, fontWeight: '800' },
-  headerActionLeft: { position: 'absolute', left: 0, top: -30, padding: 10, zIndex: 10 },
-  headerActionBtn: { position: 'absolute', right: 0, top: -30, padding: 10, zIndex: 10 },
-  actionIcon: { color: '#FFF', fontSize: 20 },
+  headerTitle: { fontSize: 17, fontWeight: '900', color: theme.colors.ink900 },
+  headerPill: {
+    backgroundColor: theme.colors.brandPrimarySoft,
+    borderWidth: 1,
+    borderColor: theme.colors.brandRedBorder,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  headerPillText: { fontSize: 12, fontWeight: '800', color: theme.colors.brandPrimary },
 
-  profileInfoRow: {
+  scroll: { flex: 1 },
+  scrollContent: { padding: 16, paddingBottom: 120 },
+
+  // Hero Card
+  heroCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    position: 'relative',
-    zIndex: 2,
+    backgroundColor: theme.colors.dark,
+    borderRadius: 20,
+    padding: 18,
+    marginBottom: 20,
+    gap: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(225,29,72,0.28)',
+    ...theme.shadow.card,
   },
-  avatar: {
-    width: 64, height: 64, borderRadius: 32,
-    backgroundColor: '#F3F4F6',
-    borderWidth: 2, borderColor: '#FFF',
+  avatarRing: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    borderWidth: 2,
+    borderColor: theme.colors.brandPrimary,
+    backgroundColor: theme.colors.brandPrimarySoft,
     overflow: 'hidden',
-    marginRight: 16,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   avatarImg: { width: '100%', height: '100%' },
-
-  profileTextCol: { flex: 1 },
-  nameRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 2 },
-  userName: { color: '#FFF', fontSize: 18, fontWeight: '800', marginRight: 6 },
-  verifiedBadge: { color: '#3B82F6', fontSize: 14 },
-  joinDate: { color: '#9CA3AF', fontSize: 12 },
-
-  // Crown & Pedestal
-  crownGroup: {
-    position: 'absolute',
-    right: -10,
-    top: -15,
-    width: 140,
-    height: 140,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  pedestalContainer: {
-    position: 'absolute',
-    bottom: 5, // Push pedestal down
-    width: 100,
-    height: 40,
-    zIndex: 2,
-  },
-  lightBeam: {
-    position: 'absolute',
-    bottom: 25,
-    width: 0,
-    height: 0,
-    borderTopWidth: 80,
-    borderLeftWidth: 45,
-    borderRightWidth: 45,
-    borderTopColor: 'rgba(255, 255, 255, 0.15)',
-    borderLeftColor: 'transparent',
-    borderRightColor: 'transparent',
-    zIndex: 1,
-  },
-  pedestalTop: {
-    position: 'absolute',
-    top: 0,
-    width: 100,
-    height: 20,
-    backgroundColor: '#D1D5DB', // Light grey oval top
-    borderRadius: 50,
+  avatarFallback: { flex: 1, justifyContent: 'center', alignItems: 'center' },
+  avatarInitials: { fontSize: 22, fontWeight: '900', color: theme.colors.brandPrimary },
+  heroInfo: { flex: 1 },
+  heroNameRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 3 },
+  heroName: { fontSize: 18, fontWeight: '900', color: '#FFFFFF', flexShrink: 1 },
+  heroSub: { fontSize: 12.5, color: '#D4D4D8', fontWeight: '500', marginTop: 1 },
+  memberBadge: {
+    alignSelf: 'flex-start',
+    marginTop: 8,
+    backgroundColor: theme.colors.darkElevated,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
     borderWidth: 1,
-    borderColor: '#9CA3AF',
-    zIndex: 2,
+    borderColor: 'rgba(255,255,255,0.08)',
   },
-  pedestalBody: {
-    position: 'absolute',
-    top: 10, // Starts halfway down the top oval
-    width: 100,
-    height: 40, // Extends downwards
-    backgroundColor: '#6B7280', // Darker body
-    borderBottomLeftRadius: 50,
-    borderBottomRightRadius: 50,
-    zIndex: 1,
-  },
-  crownImg: {
-    position: 'absolute',
-    top: -10, // Crown hovers slightly above pedestal
-    width: 120,
-    height: 120,
-    zIndex: 3,
+  memberBadgeText: { fontSize: 10.5, color: '#A1A1AA', fontWeight: '700' },
+
+  sectionLabel: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: theme.colors.ink500,
+    letterSpacing: 0.7,
+    marginBottom: 10,
+    marginLeft: 4,
   },
 
-  // Content
-  content: {
-    flex: 1,
-    paddingTop: 40,
-    paddingHorizontal: 24,
-    zIndex: 0,
+  // Menu Card
+  menuCard: {
+    backgroundColor: theme.colors.white,
+    borderRadius: 18,
+    paddingVertical: 6,
+    paddingHorizontal: 14,
+    borderWidth: 1,
+    borderColor: theme.colors.lineLight,
+    ...theme.shadow.card,
   },
-
-  // Menu List
-  menuContainer: { gap: 8 },
   menuRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 18,
-    borderBottomWidth: 1,
-    borderBottomColor: '#F3F4F6',
+    paddingVertical: 14,
+    gap: 12,
   },
-  menuIconWrap: { width: 32, alignItems: 'center', marginRight: 16 },
-  menuText: { flex: 1, fontSize: 15, color: '#111827', fontWeight: '600' },
-  chevron: { fontSize: 20, color: '#9CA3AF' },
+  menuIconBadge: {
+    width: 40,
+    height: 40,
+    borderRadius: 12,
+    backgroundColor: theme.colors.brandPrimarySoft,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  menuTextCol: { flex: 1 },
+  menuTitle: { fontSize: 14.5, fontWeight: '800', color: theme.colors.ink900 },
+  menuSub: { fontSize: 12, color: theme.colors.ink500, fontWeight: '500', marginTop: 1 },
+  chevron: { fontSize: 22, color: theme.colors.ink400, fontWeight: '700' },
+  rowDivider: { height: 1, backgroundColor: theme.colors.lineLight, marginLeft: 52 },
 
-  // Edit Form
-  formContainer: { gap: 20 },
-  inputGroup: { borderBottomWidth: 1, borderBottomColor: '#F3F4F6', paddingBottom: 8 },
-  label: { fontSize: 12, color: '#9CA3AF', fontWeight: '600', marginBottom: 4 },
-  input: { fontSize: 16, color: '#111827', fontWeight: '700', paddingVertical: 4, paddingHorizontal: 0, minHeight: 40 },
+  // Edit Form Card
+  sectionCard: {
+    backgroundColor: theme.colors.white,
+    borderRadius: 18,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: theme.colors.lineLight,
+    gap: 14,
+    ...theme.shadow.card,
+  },
+  sectionHeading: { fontSize: 15, fontWeight: '900', color: theme.colors.ink900, marginBottom: 2 },
+  inputGroup: { gap: 6 },
+  labelRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  label: { fontSize: 12, fontWeight: '700', color: theme.colors.ink500 },
+  verifiedTag: {
+    backgroundColor: '#DCFCE7',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  verifiedTagText: { fontSize: 10, fontWeight: '800', color: '#16A34A' },
+  input: {
+    backgroundColor: theme.colors.brandCanvasDark,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: theme.colors.line,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    fontSize: 14.5,
+    fontWeight: '700',
+    color: theme.colors.ink900,
+  },
+  inputReadOnly: { color: theme.colors.ink500, backgroundColor: theme.colors.lineLight },
 
   // Footer
   footer: {
-    padding: 24,
-    paddingBottom: 40,
-    backgroundColor: '#F9FAFB',
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 26,
+    backgroundColor: theme.colors.white,
+    borderTopWidth: 1,
+    borderTopColor: theme.colors.lineLight,
   },
+  saveBtn: {
+    backgroundColor: theme.colors.brandPrimary,
+    borderRadius: 14,
+    paddingVertical: 15,
+    alignItems: 'center',
+    ...theme.shadow.heavy,
+  },
+  saveBtnText: { color: '#FFFFFF', fontSize: 15.5, fontWeight: '900' },
   logOutBtn: {
-    alignItems: 'center',
-    paddingVertical: 16,
-  },
-  logOutText: {
-    color: '#EF4444',
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  editBtn: {
-    backgroundColor: '#FBC02D',
-    borderRadius: 12,
-    paddingVertical: 16,
+    backgroundColor: theme.colors.brandPrimarySoft,
+    borderWidth: 1,
+    borderColor: theme.colors.brandRedBorder,
+    borderRadius: 14,
+    paddingVertical: 14,
     alignItems: 'center',
   },
-  editBtnText: {
-    color: '#111827',
-    fontSize: 16,
-    fontWeight: '800',
-  },
+  logOutText: { color: theme.colors.brandPrimary, fontSize: 15, fontWeight: '800' },
 });
