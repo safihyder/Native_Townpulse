@@ -705,6 +705,16 @@ export default function CartScreen({
                     {sub}
                   </Text>
                 ) : null}
+                {item.freebie?.name ? (
+                  <Text style={cs.itemFreebieText} numberOfLines={1}>
+                    🎁 Free {item.freebie.quantity && item.freebie.quantity > 1 ? `${item.freebie.quantity}× ` : ''}{item.freebie.name}{item.freebie.variantName ? ` (${item.freebie.variantName})` : ''}
+                  </Text>
+                ) : null}
+                {item.comboItems && item.comboItems.length > 0 ? (
+                  <Text style={cs.itemSubtext} numberOfLines={2}>
+                    Includes: {item.comboItems.map(c => `${c.quantity && c.quantity > 1 ? `${c.quantity}× ` : ''}${c.name}${c.variantName ? ` (${c.variantName})` : ''}`).join(', ')}
+                  </Text>
+                ) : null}
                 <Text style={cs.itemUnitPrice}>₹{finalItemPrice} each</Text>
               </View>
 
@@ -1131,6 +1141,7 @@ const cs = StyleSheet.create({
   vegDot: { width: 6, height: 6, borderRadius: 3 },
   itemName: { fontSize: 14, fontWeight: '800', color: theme.colors.ink900, flex: 1 },
   itemSubtext: { fontSize: 11.5, color: theme.colors.ink500, marginTop: 2, lineHeight: 16 },
+  itemFreebieText: { fontSize: 11.5, color: '#15803D', fontWeight: '700', marginTop: 2 },
   itemUnitPrice: { fontSize: 11, color: theme.colors.ink400, fontWeight: '600', marginTop: 3 },
 
   priceAndQty: { alignItems: 'flex-end', gap: 8 },

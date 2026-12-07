@@ -331,6 +331,7 @@ export function UserHomeTab({
     const rId = it.restaurant?.restaurantId || it.restaurant?._id || it.restaurantId;
     const rName = it.restaurant?.name || it.restaurantName || 'Restaurant';
     const price = it.effectivePrice ?? it.price ?? 0;
+    const origPrice = it.originalPrice;
 
     return (
       <TouchableOpacity
@@ -350,7 +351,17 @@ export function UserHomeTab({
           <View style={s.vegBadge}>
             <View style={[s.vegDot, { backgroundColor: it.isVeg ? '#16A34A' : THEME.red }]} />
           </View>
-          <View style={s.priceTag}>
+          {(it.freebie?.name || it.isCombo || it.isBestSeller) && (
+            <View style={[s.itemPromoBadge, it.freebie?.name ? s.itemPromoGreen : it.isCombo ? s.itemPromoBlue : s.itemPromoGold]}>
+              <Text style={s.itemPromoText}>
+                {it.freebie?.name ? 'FREEBIE' : it.isCombo ? 'COMBO' : 'BEST'}
+              </Text>
+            </View>
+          )}
+          <View style={[s.priceTag, { flexDirection: 'row', alignItems: 'center', gap: 4 }]}>
+            {origPrice && origPrice > price ? (
+              <Text style={s.origPriceTagText}>₹{origPrice}</Text>
+            ) : null}
             <Text style={s.priceTagText}>₹{price}</Text>
           </View>
         </View>
@@ -965,6 +976,19 @@ const s = StyleSheet.create({
     borderRadius: 8,
   },
   priceTagText: { color: '#FFFFFF', fontSize: 11, fontWeight: '900' },
+  origPriceTagText: { color: '#A1A1AA', fontSize: 9.5, fontWeight: '700', textDecorationLine: 'line-through' },
+  itemPromoBadge: {
+    position: 'absolute',
+    top: 8,
+    right: 8,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  itemPromoGreen: { backgroundColor: '#16A34A' },
+  itemPromoBlue: { backgroundColor: '#2563EB' },
+  itemPromoGold: { backgroundColor: '#D97706' },
+  itemPromoText: { color: '#FFFFFF', fontSize: 9, fontWeight: '900', letterSpacing: 0.3 },
   gridCardBody: { padding: 10 },
   gridCardTitle: { fontSize: 14, fontWeight: '800', color: THEME.ink },
   gridCardSub: { fontSize: 11, color: THEME.inkMuted, marginTop: 2, fontWeight: '500' },

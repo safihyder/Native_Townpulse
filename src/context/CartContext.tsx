@@ -32,6 +32,8 @@ export interface CartItem {
   addons?: SelectedAddon[]; // selected addons for this line item
   addonTotal?: number;      // sum of addon prices × qty
   image?: string;           // item image
+  freebie?: { itemId?: string; name: string; variantName?: string; quantity?: number } | null;
+  comboItems?: Array<{ itemId?: string; name: string; variantName?: string; quantity?: number }>;
 }
 
 interface CartState {
@@ -114,6 +116,8 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
               variantName: item.variantName ?? i.variantName,
               addons: hasNewAddons ? item.addons : i.addons,
               addonTotal: hasNewAddons ? (item.addonTotal ?? 0) : i.addonTotal,
+              freebie: item.freebie !== undefined ? item.freebie : i.freebie,
+              comboItems: item.comboItems ?? i.comboItems,
             };
           }),
         };

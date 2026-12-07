@@ -152,6 +152,8 @@ function QtyControl({
         isVeg: item.isVeg,
         category: item.category,
         image: item.images?.[0],
+        freebie: item.freebie?.name ? item.freebie : null,
+        comboItems: item.isCombo ? item.comboItems : undefined,
       });
     }
   };
@@ -208,7 +210,9 @@ function MenuGridCard({
     (item.hasVariants && (item.variants?.length ?? 0) > 0) || (item.globalAddOns?.length ?? 0) > 0;
 
   return (
-    <View
+    <TouchableOpacity
+      activeOpacity={0.9}
+      onPress={onCustomize}
       style={[
         ms.gridCard,
         highlighted && ms.gridCardHighlighted,
@@ -258,18 +262,25 @@ function MenuGridCard({
         <Text style={ms.gridTitle} numberOfLines={1}>
           {item.name}
         </Text>
-        {item.freebie ? (
+        {item.freebie?.name ? (
           <View style={ms.promoTag}>
             <Text style={ms.promoTagText} numberOfLines={1}>
-              Free {item.freebie.name}
+              🎁 Free {item.freebie.quantity && item.freebie.quantity > 1 ? `${item.freebie.quantity}× ` : ''}{item.freebie.name}{item.freebie.variantName ? ` (${item.freebie.variantName})` : ''}
             </Text>
           </View>
         ) : item.isCombo && item.comboItems?.length ? (
-          <View style={ms.promoTag}>
-            <Text style={ms.promoTagText} numberOfLines={1}>
-              Combo · {item.comboItems.length} items
+          <>
+            <View style={ms.promoTag}>
+              <Text style={ms.promoTagText} numberOfLines={1}>
+                Combo · {item.comboItems.length} items
+              </Text>
+            </View>
+            <Text style={ms.gridDesc} numberOfLines={1}>
+              {item.comboItems
+                .map(c => `${c.quantity && c.quantity > 1 ? `${c.quantity}× ` : ''}${c.name}`)
+                .join(', ')}
             </Text>
-          </View>
+          </>
         ) : (
           <Text style={ms.gridDesc} numberOfLines={1}>
             {item.description || item.category}
@@ -292,7 +303,7 @@ function MenuGridCard({
           )}
         </View>
       </View>
-    </View>
+    </TouchableOpacity>
   );
 }
 
@@ -476,6 +487,19 @@ export default function RestaurantMenuScreen({
       scrollRef.current?.scrollTo({ y: Math.max(0, y - 16), animated: true });
     }
   }, []);
+
+  const menuItemsById = useMemo(() => {
+    const map: Record<string, CustomizableItem> = {};
+    for (const sec of sections) {
+      for (const it of sec.data) {
+        map[it._id] = it as any;
+      }
+    }
+    for (const it of bestSellers) {
+      if (!map[it._id]) map[it._id] = it as any;
+    }
+    return map;
+  }, [sections, bestSellers]);
 
   if (loading) {
     return (
@@ -787,7 +811,8 @@ export default function RestaurantMenuScreen({
         item={customizeItem}
         restaurantId={restaurant?._id || ''}
         restaurantName={restaurant?.name || ''}
-        onConfirm={({ variantName, finalPrice, addons, addonTotal }) => {
+        menuItemsById={menuItemsById}
+        onConfirm={({ variantName, finalPrice, addons, addonTotal, freebie, comboItems }) => {
           if (!customizeItem || !effectiveRestaurant) return;
           if (effectiveRestaurant.isOpen === false || effectiveRestaurant.isServiceable === false) {
             notifyBlockedAdd();
@@ -803,7 +828,9 @@ export default function RestaurantMenuScreen({
             addons,
             addonTotal,
             image: customizeItem.images?.[0],
-          } as any);
+            freebie,
+            comboItems,
+          });
         }}
         onClose={() => setCustomizeItem(null)}
       />

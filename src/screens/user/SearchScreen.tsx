@@ -188,6 +188,10 @@ export default function SearchScreen({ onClose, onSelectRestaurant }: Props) {
                 description: si.description,
                 isVeg: Boolean(si.isVeg),
                 price: Number(si.effectivePrice ?? si.price ?? 0),
+                originalPrice: si.originalPrice ? Number(si.originalPrice) : undefined,
+                isBestSeller: Boolean(si.isBestSeller),
+                isCombo: Boolean(si.isCombo),
+                freebie: si.freebie?.name ? { name: si.freebie.name, variantName: si.freebie.variantName, quantity: si.freebie.quantity } : null,
                 restaurantId: si.restaurant?.restaurantId || si.restaurant?._id || si.restaurantId || '',
                 restaurantName: si.restaurant?.name || 'Restaurant',
               },
@@ -293,14 +297,33 @@ export default function SearchScreen({ onClose, onSelectRestaurant }: Props) {
             </View>
           </View>
           <View style={st.resultText}>
-            <Text style={st.resultTitle} numberOfLines={1}>
-              {d.name}
-            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <Text style={st.resultTitle} numberOfLines={1}>
+                {d.name}
+              </Text>
+              {d.isBestSeller && (
+                <View style={st.dishTagGold}>
+                  <Text style={st.dishTagGoldText}>BEST</Text>
+                </View>
+              )}
+              {d.freebie?.name ? (
+                <View style={st.dishTagGreen}>
+                  <Text style={st.dishTagGreenText}>FREEBIE</Text>
+                </View>
+              ) : d.isCombo ? (
+                <View style={st.dishTagBlue}>
+                  <Text style={st.dishTagBlueText}>COMBO</Text>
+                </View>
+              ) : null}
+            </View>
             <Text style={st.resultSub} numberOfLines={1}>
               {d.restaurantName || 'Restaurant'} · {d.category}
             </Text>
           </View>
-          <View style={st.pricePill}>
+          <View style={[st.pricePill, { flexDirection: 'row', alignItems: 'center', gap: 5 }]}>
+            {d.originalPrice && d.originalPrice > d.price ? (
+              <Text style={st.origPriceText}>₹{d.originalPrice}</Text>
+            ) : null}
             <Text style={st.pricePillText}>₹{d.price}</Text>
           </View>
         </TouchableOpacity>
@@ -664,6 +687,13 @@ const st = StyleSheet.create({
     borderRadius: 8,
   },
   pricePillText: { color: '#FFF', fontSize: 12, fontWeight: '800' },
+  origPriceText: { color: '#A1A1AA', fontSize: 10.5, fontWeight: '600', textDecorationLine: 'line-through' },
+  dishTagGold: { backgroundColor: '#FEF3C7', paddingHorizontal: 5, paddingVertical: 1, borderRadius: 4 },
+  dishTagGoldText: { color: '#B45309', fontSize: 9, fontWeight: '900' },
+  dishTagGreen: { backgroundColor: '#DCFCE7', paddingHorizontal: 5, paddingVertical: 1, borderRadius: 4 },
+  dishTagGreenText: { color: '#15803D', fontSize: 9, fontWeight: '900' },
+  dishTagBlue: { backgroundColor: '#DBEAFE', paddingHorizontal: 5, paddingVertical: 1, borderRadius: 4 },
+  dishTagBlueText: { color: '#1D4ED8', fontSize: 9, fontWeight: '900' },
   cuisinePill: {
     backgroundColor: theme.colors.brandPrimarySoft,
     borderWidth: 1,

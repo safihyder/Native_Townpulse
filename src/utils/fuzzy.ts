@@ -73,6 +73,10 @@ export interface CachedItem {
   description?: string;
   isVeg?: boolean;
   price: number;
+  originalPrice?: number;
+  isBestSeller?: boolean;
+  isCombo?: boolean;
+  freebie?: { name: string; variantName?: string; quantity?: number } | null;
   restaurantId: string;
   restaurantName?: string;
 }
