@@ -256,10 +256,17 @@ export function RestaurantAnalyticsTab({ dashboard, apiFetch }: Props) {
       if (isAcc) acc++; else if (isRej) rej++;
 
       o.items?.forEach((i: any) => {
-        const itemId = i.name;
-        if (!itemsMap[itemId]) itemsMap[itemId] = { _id: itemId, name: i.name, totalSold: 0, revenue: 0 };
-        itemsMap[itemId].totalSold += i.quantity;
-        itemsMap[itemId].revenue += i.itemTotal;
+        const nameStr = String(i?.name || '');
+        const isPromoChild =
+          Boolean(i?.isPromoStored) ||
+          nameStr.startsWith('Combo Included:') ||
+          nameStr.startsWith('FREE:');
+        if (isPromoChild) return;
+
+        const itemId = nameStr;
+        if (!itemsMap[itemId]) itemsMap[itemId] = { _id: itemId, name: nameStr, totalSold: 0, revenue: 0 };
+        itemsMap[itemId].totalSold += i.quantity || 1;
+        itemsMap[itemId].revenue += i.itemTotal || 0;
       });
 
       const dateStr = new Date(o.createdAt).toISOString().split('T')[0];
@@ -297,7 +304,12 @@ export function RestaurantAnalyticsTab({ dashboard, apiFetch }: Props) {
       totalOrders: (fDateRange === 'All' && filtered.length === 0) ? (dashboard?.totalOrders || 0) : filtered.length,
       dailyRev: (fDateRange === 'All' && filtered.length === 0) ? (dashboard?.dailyRevenue || []) : revArr,
       ordersBrk: (fDateRange === 'All' && filtered.length === 0) ? (dashboard?.ordersBreakdown || []) : brkArr,
-      topItems: (fDateRange === 'All' && filtered.length === 0) ? (dashboard?.mostSellingItems || []) : tItems,
+      topItems: ((fDateRange === 'All' && filtered.length === 0) ? (dashboard?.mostSellingItems || []) : tItems).filter(
+        (it: any) => {
+          const nStr = String(it?.name || '');
+          return !it?.isPromoStored && !nStr.startsWith('Combo Included:') && !nStr.startsWith('FREE:');
+        },
+      ),
     };
   }, [orderHistory, dashboard, fDateRange, fOrderType, fPayment, fPaymentStatus, fSettlement, fTimeSlot, customFrom, customTo]);
 
@@ -712,10 +724,10 @@ export function RestaurantAnalyticsTab({ dashboard, apiFetch }: Props) {
                 <View style={[styles.rankBadge, { backgroundColor: rankBg }]}>
                   <Text style={[styles.rankText, { color: rankText }]}>#{idx + 1}</Text>
                 </View>
-                <View style={{ flex: 1 }}>
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <Text style={styles.listMain} numberOfLines={1}>{item.name}</Text>
-                    <Text style={styles.listRev}>{'\u20B9'}{(item.revenue || 0).toLocaleString('en-IN')}</Text>
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                    <Text style={[styles.listMain, { flex: 1, flexShrink: 1 }]} numberOfLines={1}>{item.name}</Text>
+                    <Text style={[styles.listRev, { flexShrink: 0 }]}>{'\u20B9'}{(item.revenue || 0).toLocaleString('en-IN')}</Text>
                   </View>
                   <View style={styles.itemBarTrack}>
                     <View style={[styles.itemBarFill, { width: `${pct}%` }]} />

@@ -153,17 +153,17 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.brandPrimary,
   },
   primaryLoading: {
-    backgroundColor: '#E8D88A', // Muted gold while loading
+    backgroundColor: theme.colors.brandRedLight,
   },
   secondary: {
     backgroundColor: theme.colors.brandPrimarySoft,
     borderWidth: 1,
-    borderColor: theme.colors.line,
+    borderColor: theme.colors.brandRedBorder,
   },
   secondaryLoading: {
-    backgroundColor: 'rgba(245,193,22,0.06)',
+    backgroundColor: theme.colors.brandPrimarySoft,
     borderWidth: 1,
-    borderColor: theme.colors.line,
+    borderColor: theme.colors.brandRedBorder,
   },
   ghost: {
     backgroundColor: 'transparent',
