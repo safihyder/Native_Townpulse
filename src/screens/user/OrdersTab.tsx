@@ -48,6 +48,21 @@ interface OrderDoc {
   payment: {
     mode: string;
     status: string;
+    refundReason?: string;
+    refundStatus?: string;
+    refundedAmount?: number;
+  };
+  cancellation?: {
+    isCancelled?: boolean;
+    cancelledAt?: string;
+    reasonCode?: string;
+    reason?: string;
+    refund?: {
+      eligible?: boolean;
+      amount?: number;
+      status?: string;
+      processedAt?: string;
+    };
   };
   delivery?: {
     otpCode?: string;
@@ -287,10 +302,14 @@ export default function OrdersTab({
     }
 
     if (upperStatus === 'CANCELLED' || upperStatus === 'CANCELED' || upperStatus === 'REJECTED') {
+      const reasonText =
+        order.cancellation?.reason ||
+        order.payment?.refundReason ||
+        `Order #${order.orderId.slice(-8)} was ${upperStatus === 'REJECTED' ? 'rejected by the restaurant' : 'cancelled'}.`;
       showToast({
         type: 'info',
         title: upperStatus === 'REJECTED' ? 'Order Rejected' : 'Order Cancelled',
-        body: `Order #${order.orderId.slice(-8)} was ${upperStatus === 'REJECTED' ? 'rejected by the restaurant' : 'cancelled'}.`,
+        body: reasonText,
       });
       return;
     }
@@ -428,8 +447,15 @@ export default function OrdersTab({
           />
         }
         renderItem={({ item }) => {
-          const firstItem = item.items[0];
-          const totalItems = item.items.reduce((sum, i) => sum + (i.quantity || 1), 0);
+          const mainItems = item.items.filter(
+            (i: any) =>
+              !i?.isPromoStored &&
+              !String(i?.name || '').startsWith('Combo Included:') &&
+              !String(i?.name || '').startsWith('FREE:'),
+          );
+          const displayItems = mainItems.length > 0 ? mainItems : item.items;
+          const firstItem = displayItems[0];
+          const totalItems = displayItems.reduce((sum, i) => sum + (i.quantity || 1), 0);
           const upperStatus = (item.status || '').toUpperCase();
           const isActive = !isTerminalStatus(upperStatus);
           const isCancelled =
@@ -506,6 +532,20 @@ export default function OrdersTab({
                   <Text style={st.totalPrice}>
                     ₹{item.pricing?.grandTotal ?? item.pricing?.itemsTotal ?? 0}
                   </Text>
+                </View>
+              )}
+
+              {isCancelled && (item.cancellation?.reason || item.cancellation?.reasonCode || item.payment?.refundReason) && (
+                <View style={st.cancelReasonBanner}>
+                  <Text style={st.cancelReasonBannerText} numberOfLines={2}>
+                    Reason: {item.cancellation?.reason || item.payment?.refundReason || String(item.cancellation?.reasonCode).replace(/_/g, ' ')}
+                  </Text>
+                  {(item.cancellation?.refund?.status || item.payment?.refundStatus) &&
+                    (item.cancellation?.refund?.status || item.payment?.refundStatus) !== 'NONE' && (
+                      <Text style={st.refundStatusNote}>
+                        Refund: {item.cancellation?.refund?.status || item.payment?.refundStatus}
+                      </Text>
+                    )}
                 </View>
               )}
 
@@ -792,6 +832,18 @@ const st = StyleSheet.create({
     borderRadius: 999,
   },
   cancelPillText: { fontSize: 11.5, fontWeight: '800', color: theme.colors.brandPrimary },
+  cancelReasonBanner: {
+    backgroundColor: theme.colors.brandPrimarySoft,
+    borderWidth: 1,
+    borderColor: theme.colors.brandRedBorder,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    marginBottom: 10,
+    gap: 2,
+  },
+  cancelReasonBannerText: { fontSize: 12, fontWeight: '700', color: theme.colors.ink900 },
+  refundStatusNote: { fontSize: 11, fontWeight: '800', color: theme.colors.brandPrimary },
   trackPill: {
     backgroundColor: theme.colors.brandPrimary,
     paddingHorizontal: 12,

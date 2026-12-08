@@ -1,5 +1,6 @@
 import notifee, { AndroidImportance, AndroidCategory, AndroidColor } from '@notifee/react-native';
 import { appConfig } from '../config/appConfig';
+import { CUSTOM_ORDER_SOUND, ORDER_CHANNEL_ID } from './notificationService';
 
 /**
  * Stores the previously seen order IDs over the lifetime
@@ -41,10 +42,10 @@ notifee.registerForegroundService((notification) => {
                     if (newUnseenOrders.length > 0) {
                         try {
                             const alarmChannelId = await notifee.createChannel({
-                                id: 'townpulse_orders_bg',
+                                id: ORDER_CHANNEL_ID,
                                 name: 'New Orders (Background)',
                                 importance: AndroidImportance.HIGH,
-                                sound: 'default',
+                                sound: CUSTOM_ORDER_SOUND,
                                 vibration: true,
                             });
 
@@ -54,6 +55,7 @@ notifee.registerForegroundService((notification) => {
                                 android: {
                                     channelId: alarmChannelId,
                                     importance: AndroidImportance.HIGH,
+                                    sound: CUSTOM_ORDER_SOUND,
                                     category: AndroidCategory.ALARM,
                                     pressAction: { id: 'default' },
                                 },

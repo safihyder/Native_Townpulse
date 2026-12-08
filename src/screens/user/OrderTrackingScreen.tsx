@@ -43,6 +43,8 @@ interface OrderDoc {
     finalPrice?: number;
     unitPrice?: number;
     itemTotal?: number;
+    isPromoStored?: boolean;
+    addons?: Array<{ name: string; price?: number; quantity?: number }>;
     pricing?: { finalPrice?: number; unitPrice?: number };
   }[];
   pricing: {
@@ -52,7 +54,25 @@ interface OrderDoc {
     discountTotal?: number;
     grandTotal?: number;
   };
-  payment: { mode: string; status: string };
+  payment: {
+    mode: string;
+    status: string;
+    refundReason?: string;
+    refundStatus?: string;
+    refundedAmount?: number;
+  };
+  cancellation?: {
+    isCancelled?: boolean;
+    cancelledAt?: string;
+    reasonCode?: string;
+    reason?: string;
+    refund?: {
+      eligible?: boolean;
+      amount?: number;
+      status?: string;
+      processedAt?: string;
+    };
+  };
   delivery?: {
     otpCode?: string;
     partner?: { name: string; phone: string; vehicleType?: string; photo?: string };
@@ -217,7 +237,23 @@ export default function OrderTrackingScreen({ order: initialOrder, idToken, onBa
                   title: 'Order Cancelled',
                   body: res.message || 'Your order has been cancelled successfully.',
                 });
-                setOrder(prev => ({ ...prev, status: 'CANCELLED' }));
+                setOrder(prev => ({
+                  ...prev,
+                  status: 'CANCELLED',
+                  cancellation: {
+                    isCancelled: true,
+                    cancelledAt: new Date().toISOString(),
+                    reasonCode: 'CANCELLED_BY_USER',
+                    reason: 'Customer cancelled before acceptance',
+                    refund: res?.payment?.refundStatus
+                      ? {
+                          eligible: res.payment.refundStatus !== 'NONE',
+                          amount: res.payment.refundAmount,
+                          status: res.payment.refundStatus,
+                        }
+                      : prev.cancellation?.refund,
+                  },
+                }));
               } else {
                 throw new Error(res?.message || 'Failed to cancel order');
               }
@@ -267,6 +303,24 @@ export default function OrderTrackingScreen({ order: initialOrder, idToken, onBa
 
         socketIo.on('order_updated', (data: any) => {
           if (data?.orderId === order.orderId) {
+            refreshOrder();
+          }
+        });
+
+        socketIo.on('order_status_updated', (data: any) => {
+          if (data?.orderId === order.orderId) {
+            if (data?.reason || data?.reasonCode) {
+              setOrder(prev => ({
+                ...prev,
+                status: data.status || prev.status,
+                cancellation: {
+                  ...prev.cancellation,
+                  isCancelled: true,
+                  ...(data.reason ? { reason: data.reason } : {}),
+                  ...(data.reasonCode ? { reasonCode: data.reasonCode } : {}),
+                },
+              }));
+            }
             refreshOrder();
           }
         });
@@ -378,6 +432,46 @@ export default function OrderTrackingScreen({ order: initialOrder, idToken, onBa
           <Text style={[st.statusTitle, isCancelled && { color: theme.colors.brandPrimary }]}>
             {getStatusText(upperStatus)}
           </Text>
+
+          {/* Cancellation Reason & Refund Card */}
+          {isCancelled && (() => {
+            const reasonCodeMap: Record<string, string> = {
+              RESTAURANT_ACCEPT_TIMEOUT: 'Restaurant did not accept the order in time.',
+              ORDER_EXPIRED_12H: 'Order expired after 12 hours without completion.',
+              CANCELLED_BY_USER: 'Order was cancelled by you.',
+              RESTAURANT_REJECTED: 'Restaurant was unable to accept your order.',
+            };
+            const code = order.cancellation?.reasonCode || '';
+            const reasonText =
+              order.cancellation?.reason ||
+              order.payment?.refundReason ||
+              reasonCodeMap[code] ||
+              (code ? code.replace(/_/g, ' ') : 'This order was cancelled.');
+            const refundStatus = order.cancellation?.refund?.status || order.payment?.refundStatus;
+            const refundAmount = order.cancellation?.refund?.amount ?? order.payment?.refundedAmount;
+            const cancelledAt = order.cancellation?.cancelledAt
+              ? new Date(order.cancellation.cancelledAt).toLocaleString([], {
+                  dateStyle: 'medium',
+                  timeStyle: 'short',
+                })
+              : '';
+
+            return (
+              <View style={st.cancelReasonCard}>
+                <Text style={st.cancelReasonLabel}>CANCELLATION REASON</Text>
+                <Text style={st.cancelReasonText}>{reasonText}</Text>
+                {!!cancelledAt && <Text style={st.cancelReasonTime}>Cancelled on {cancelledAt}</Text>}
+                {refundStatus && refundStatus !== 'NONE' && (
+                  <View style={st.refundPill}>
+                    <Text style={st.refundPillText}>
+                      Refund: {refundStatus}
+                      {refundAmount ? ` (₹${refundAmount})` : ''}
+                    </Text>
+                  </View>
+                )}
+              </View>
+            );
+          })()}
 
           {/* Horizontal Timeline */}
           {!isCancelled && (
@@ -497,35 +591,93 @@ export default function OrderTrackingScreen({ order: initialOrder, idToken, onBa
 
           {/* Items */}
           <View style={st.itemsList}>
-            {order.items.map((item, i) => {
-              const lineTotal =
-                item.itemTotal ??
-                (item.pricing?.finalPrice ??
-                  item.pricing?.unitPrice ??
-                  item.finalPrice ??
-                  item.unitPrice ??
-                  item.price ??
-                  0) * item.quantity;
-              return (
-                <View key={i} style={st.itemRow}>
-                  <View style={st.itemImgWrap}>
-                    {item.image ? (
-                      <Image source={{ uri: item.image }} style={st.itemImg} />
-                    ) : (
-                      <Text style={st.itemImgLetter}>{(item.name || 'O')[0].toUpperCase()}</Text>
+            {(() => {
+              const groups: Array<{ parent: any; comboChildren: any[]; freebieChildren: any[] }> = [];
+              for (const it of order.items || []) {
+                const nameStr = String(it?.name || '');
+                const isComboChild = nameStr.startsWith('Combo Included:');
+                const isFreebieChild = nameStr.startsWith('FREE:');
+                const itTotal =
+                  it.itemTotal ??
+                  (it.pricing?.finalPrice ??
+                    it.pricing?.unitPrice ??
+                    it.finalPrice ??
+                    it.unitPrice ??
+                    it.price ??
+                    0) * (it.quantity || 1);
+                const isPromo =
+                  Boolean(it?.isPromoStored) ||
+                  ((isComboChild || isFreebieChild) && itTotal === 0);
+
+                if (isPromo && groups.length > 0) {
+                  const last = groups[groups.length - 1];
+                  if (isFreebieChild) {
+                    last.freebieChildren.push({ ...it, cleanName: nameStr.replace(/^FREE:\s*/i, '') });
+                  } else {
+                    last.comboChildren.push({ ...it, cleanName: nameStr.replace(/^Combo Included:\s*/i, '') });
+                  }
+                } else {
+                  groups.push({ parent: it, comboChildren: [], freebieChildren: [] });
+                }
+              }
+
+              return groups.map(({ parent: item, comboChildren, freebieChildren }, i) => {
+                const lineTotal =
+                  item.itemTotal ??
+                  (item.pricing?.finalPrice ??
+                    item.pricing?.unitPrice ??
+                    item.finalPrice ??
+                    item.unitPrice ??
+                    item.price ??
+                    0) * item.quantity;
+                return (
+                  <View key={i} style={st.itemGroup}>
+                    <View style={st.itemRow}>
+                      <View style={st.itemImgWrap}>
+                        {item.image ? (
+                          <Image source={{ uri: item.image }} style={st.itemImg} />
+                        ) : (
+                          <Text style={st.itemImgLetter}>{(item.name || 'O')[0].toUpperCase()}</Text>
+                        )}
+                      </View>
+                      <Text style={st.itemQty}>{item.quantity}×</Text>
+                      <View style={st.itemInfo}>
+                        <Text style={st.itemName} numberOfLines={2}>
+                          {item.name}
+                        </Text>
+                        {item.variantName ? <Text style={st.itemVariant}>{item.variantName}</Text> : null}
+                        {Array.isArray(item.addons) && item.addons.length > 0 ? (
+                          <Text style={st.itemVariant} numberOfLines={2}>
+                            + {item.addons.map((a: any) => `${a.quantity > 1 ? `${a.quantity}× ` : ''}${a.name}`).join(', ')}
+                          </Text>
+                        ) : null}
+                      </View>
+                      <Text style={st.itemPrice}>₹{lineTotal}</Text>
+                    </View>
+                    {freebieChildren.length > 0 && (
+                      <View style={st.nestedList}>
+                        {freebieChildren.map((fc: any, fi: number) => (
+                          <Text key={fi} style={st.nestedFreebieText}>
+                            🎁 Free {fc.quantity && fc.quantity > 1 ? `${fc.quantity}× ` : ''}
+                            {fc.cleanName}
+                          </Text>
+                        ))}
+                      </View>
+                    )}
+                    {comboChildren.length > 0 && (
+                      <View style={st.nestedList}>
+                        {comboChildren.map((cc: any, ci: number) => (
+                          <Text key={ci} style={st.nestedComboText}>
+                            ↳ {cc.quantity && cc.quantity > 1 ? `${cc.quantity}× ` : ''}
+                            {cc.cleanName}
+                          </Text>
+                        ))}
+                      </View>
                     )}
                   </View>
-                  <Text style={st.itemQty}>{item.quantity}×</Text>
-                  <View style={st.itemInfo}>
-                    <Text style={st.itemName} numberOfLines={1}>
-                      {item.name}
-                    </Text>
-                    {item.variantName ? <Text style={st.itemVariant}>{item.variantName}</Text> : null}
-                  </View>
-                  <Text style={st.itemPrice}>₹{lineTotal}</Text>
-                </View>
-              );
-            })}
+                );
+              });
+            })()}
           </View>
 
           {/* Payment & Total Summary */}
@@ -641,6 +793,48 @@ const st = StyleSheet.create({
     textAlign: 'center',
     marginBottom: 22,
   },
+  cancelReasonCard: {
+    backgroundColor: theme.colors.brandPrimarySoft,
+    borderWidth: 1,
+    borderColor: theme.colors.brandRedBorder,
+    borderRadius: 14,
+    padding: 14,
+    marginBottom: 20,
+    gap: 4,
+  },
+  cancelReasonLabel: {
+    color: theme.colors.brandPrimary,
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 0.7,
+  },
+  cancelReasonText: {
+    color: theme.colors.ink900,
+    fontSize: 13.5,
+    fontWeight: '700',
+    lineHeight: 19,
+  },
+  cancelReasonTime: {
+    color: theme.colors.ink500,
+    fontSize: 11.5,
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  refundPill: {
+    alignSelf: 'flex-start',
+    marginTop: 6,
+    backgroundColor: theme.colors.white,
+    borderWidth: 1,
+    borderColor: theme.colors.brandRedBorder,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  refundPillText: {
+    color: theme.colors.brandPrimary,
+    fontSize: 11,
+    fontWeight: '800',
+  },
 
   timelineRow: {
     flexDirection: 'row',
@@ -755,7 +949,11 @@ const st = StyleSheet.create({
   sharePillText: { fontSize: 11.5, fontWeight: '800', color: theme.colors.brandPrimary },
 
   itemsList: { gap: 12, marginBottom: 16 },
+  itemGroup: { gap: 4 },
   itemRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  nestedList: { paddingLeft: 54, gap: 2 },
+  nestedFreebieText: { fontSize: 12, fontWeight: '700', color: '#15803D' },
+  nestedComboText: { fontSize: 12, fontWeight: '600', color: theme.colors.ink500 },
   itemImgWrap: {
     width: 44,
     height: 44,
