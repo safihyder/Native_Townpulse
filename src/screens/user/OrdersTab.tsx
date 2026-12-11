@@ -33,6 +33,10 @@ interface OrderItem {
   price?: number;
   finalPrice?: number;
   unitPrice?: number;
+  itemTotal?: number;
+  isPromoStored?: boolean;
+  addons?: Array<{ name: string; quantity?: number }>;
+  pricing?: { finalPrice?: number; unitPrice?: number };
 }
 
 interface OrderDoc {
@@ -43,11 +47,25 @@ interface OrderDoc {
   items: OrderItem[];
   pricing: {
     itemsTotal?: number;
+    packagingFeeTotal?: number;
+    platformFee?: number;
+    deliveryFee?: number;
+    taxTotal?: number;
+    discountTotal?: number;
+    promoDiscount?: number;
     grandTotal?: number;
+    appliedCustomerTaxes?: Array<{
+      name?: string;
+      code?: string;
+      amount?: number;
+      rate?: number;
+      isWaived?: boolean;
+    }>;
   };
   payment: {
     mode: string;
     status: string;
+    paidAmount?: number;
     refundReason?: string;
     refundStatus?: string;
     refundedAmount?: number;
@@ -64,6 +82,8 @@ interface OrderDoc {
       processedAt?: string;
     };
   };
+  promoCode?: string;
+  coupon?: string | { code?: string };
   delivery?: {
     otpCode?: string;
     tracking?: {
@@ -249,13 +269,19 @@ export default function OrdersTab({
       const pdfPath = await generateInvoicePdf({
         orderId: order.orderId,
         createdAt: order.createdAt,
+        status: order.status,
         paymentMode: order.payment?.mode || 'CASH',
-        items: order.items.map(i => ({
-          name: i.name,
-          quantity: i.quantity,
-          pricing: { finalPrice: i.finalPrice ?? i.unitPrice ?? i.price ?? 0 },
-        })),
+        paymentStatus: order.payment?.status,
+        paidAmount: order.payment?.paidAmount,
+        items: order.items,
         pricing: order.pricing,
+        promoCode: order.promoCode,
+        coupon: order.coupon,
+        restaurantName: typeof order.restaurantId === 'object' ? order.restaurantId?.name : undefined,
+        cancellation: order.cancellation,
+        refundReason: order.payment?.refundReason,
+        refundStatus: order.payment?.refundStatus,
+        refundedAmount: order.payment?.refundedAmount,
       });
       if (pdfPath) {
         await Share.open({
@@ -594,7 +620,7 @@ export default function OrdersTab({
                     </TouchableOpacity>
                   )}
 
-                  {isDelivered && activeTab === 'History' && (
+                  {isTerminalStatus(upperStatus) && activeTab === 'History' && (
                     <TouchableOpacity
                       style={st.invoicePill}
                       onPress={() => handleDownloadInvoice(item)}

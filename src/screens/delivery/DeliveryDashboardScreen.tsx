@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Image, StatusBar, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { SafeTopSpacer } from '../../components/SafeTopSpacer';
 import type { SyncedTownPulseSession } from '../../services/backendAuth';
@@ -8,9 +8,14 @@ import { DeliveryHomeTab } from './DeliveryHomeTab';
 import { DeliveryWalletTab } from './DeliveryWalletTab';
 import { DeliveryAnalyticsTab } from './DeliveryAnalyticsTab';
 import { DeliverySettingsTab } from './DeliverySettingsTab';
-
-
-import { ChartIcon, HomeIcon, SettingsIcon, WalletIcon } from '../../components/SvgIcons';
+import { theme } from '../../theme/tokens';
+import {
+  ChartIcon,
+  HomeIcon,
+  LocationPinIcon,
+  SettingsIcon,
+  WalletIcon,
+} from '../../components/SvgIcons';
 
 type Tab = 'home' | 'wallet' | 'analytics' | 'settings';
 
@@ -20,26 +25,16 @@ type Props = {
 };
 
 const TABS: { key: Tab; label: string; icon: (color: string) => React.ReactNode }[] = [
-  { key: 'home', label: 'Home', icon: (color) => <HomeIcon size={26} color={color} strokeWidth={2.5} /> },
-  { key: 'wallet', label: 'Wallet', icon: (color) => <WalletIcon size={26} color={color} strokeWidth={2.5} /> },
-  { key: 'analytics', label: 'Stats', icon: (color) => <ChartIcon size={26} color={color} strokeWidth={2.5} /> },
-  { key: 'settings', label: 'Settings', icon: (color) => <SettingsIcon size={26} color={color} strokeWidth={2.5} /> },
+  { key: 'home', label: 'Home', icon: color => <HomeIcon size={24} color={color} strokeWidth={2.4} /> },
+  { key: 'wallet', label: 'Wallet', icon: color => <WalletIcon size={24} color={color} strokeWidth={2.4} /> },
+  { key: 'analytics', label: 'Stats', icon: color => <ChartIcon size={24} color={color} strokeWidth={2.4} /> },
+  { key: 'settings', label: 'Settings', icon: color => <SettingsIcon size={24} color={color} strokeWidth={2.4} /> },
 ];
 
 export function DeliveryDashboardScreen({ session, onSignOut }: Props) {
   const [activeTab, setActiveTab] = useState<Tab>('home');
   const [activeOrder, setActiveOrder] = useState<any>(null);
-  // Lift mode state up to Dashboard so it persists across tab switches
   const [mode, setMode] = useState<'OFFLINE' | 'ONLINE_AVAILABLE' | 'ONLINE_BUSY' | 'PAUSED'>('OFFLINE');
-  const [idToken] = useState<string>(() => {
-    // Token is fetched fresh each time to avoid expiry issues
-    // We'll store it in state and refresh lazily
-    return '';
-  });
-
-  // Use a ref-style approach: get a fresh token before each API call
-  // The child tabs call the service which calls getFreshFirebaseIdToken internally.
-  // For simplicity, we pass a token-getter pattern by using a hook here.
   const [token, setToken] = React.useState('');
   const [tokenLoading, setTokenLoading] = React.useState(true);
 
@@ -48,17 +43,26 @@ export function DeliveryDashboardScreen({ session, onSignOut }: Props) {
       try {
         const t = await getFreshFirebaseIdToken();
         setToken(t);
-      } catch { /* handled by child */ }
-      finally { setTokenLoading(false); }
+      } catch {
+        // handled by child
+      } finally {
+        setTokenLoading(false);
+      }
     })();
 
-    // Refresh token every 50 minutes (Firebase tokens expire in 60 min)
     const interval = setInterval(async () => {
-      try { setToken(await getFreshFirebaseIdToken()); } catch { /* silent */ }
+      try {
+        setToken(await getFreshFirebaseIdToken());
+      } catch {
+        // silent
+      }
     }, 50 * 60 * 1000);
 
     return () => clearInterval(interval);
   }, []);
+
+  const isOnline = mode !== 'OFFLINE';
+  const assignedCity = (session.user as any)?.deliveryProfile?.assignedCity;
 
   const renderTabs = () => {
     if (tokenLoading || !token) {
@@ -75,6 +79,7 @@ export function DeliveryDashboardScreen({ session, onSignOut }: Props) {
           <DeliveryHomeTab
             idToken={token}
             partnerName={session.user.name}
+            partnerUser={session.user}
             mode={mode}
             setMode={setMode}
             activeOrder={activeOrder}
@@ -106,17 +111,52 @@ export function DeliveryDashboardScreen({ session, onSignOut }: Props) {
 
   return (
     <SafeAreaView edges={['bottom']} style={styles.root}>
+      <StatusBar barStyle="dark-content" backgroundColor={theme.colors.white} />
       <SafeTopSpacer />
-      {/* Top Bar */}
-      <View style={styles.topBar}>
-        <Image
-          source={require('../../assets/images/townpulse_logo.png')}
-          style={styles.brandLogo}
-          resizeMode="contain"
-        />
-        <Text style={styles.brandName} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>TownPulse</Text>
-        <View style={styles.brandBadge}>
-          <Text style={styles.brandSub}>Delivery</Text>
+
+      {/* Clean Light Header matching UserHomeTab */}
+      <View style={styles.header}>
+        <View style={styles.headerLeft}>
+          <Image
+            source={require('../../../assets/images/logo.png')}
+            style={styles.brandLogo}
+            resizeMode="contain"
+          />
+          <LocationPinIcon size={20} color={theme.colors.brandPrimary} />
+          <View style={styles.headerInfoCol}>
+            <Text style={styles.microLabel} numberOfLines={1}>
+              {assignedCity ? `DELIVERY · ${assignedCity}` : 'DELIVERY PARTNER'}
+            </Text>
+            <Text style={styles.partnerTitle} numberOfLines={1}>
+              {session.user.name || 'Rider'}
+            </Text>
+          </View>
+        </View>
+
+        <View style={styles.headerRight}>
+          <View style={[styles.statusPill, isOnline ? styles.statusPillOnline : styles.statusPillOffline]}>
+            <View
+              style={[
+                styles.statusDot,
+                { backgroundColor: isOnline ? '#16A34A' : theme.colors.brandPrimary },
+              ]}
+            />
+            <Text
+              style={[
+                styles.statusPillText,
+                { color: isOnline ? '#15803D' : theme.colors.brandPrimary },
+              ]}
+            >
+              {isOnline ? 'ONLINE' : 'OFFLINE'}
+            </Text>
+          </View>
+          <TouchableOpacity
+            style={styles.iconBtn}
+            onPress={() => setActiveTab('settings')}
+            activeOpacity={0.75}
+          >
+            <SettingsIcon size={19} color={theme.colors.dark} />
+          </TouchableOpacity>
         </View>
       </View>
 
@@ -125,15 +165,17 @@ export function DeliveryDashboardScreen({ session, onSignOut }: Props) {
 
       {/* Bottom Nav */}
       <View style={styles.bottomNav}>
-        {TABS.map((tab) => {
+        {TABS.map(tab => {
           const active = activeTab === tab.key;
           return (
             <TouchableOpacity
               key={tab.key}
               style={styles.navItem}
-              onPress={() => setActiveTab(tab.key)}>
-              <View style={[styles.navIcon, active && styles.navIconActive]}>
-                {tab.icon(active ? '#F5A623' : '#6B7280')}
+              onPress={() => setActiveTab(tab.key)}
+              activeOpacity={0.8}
+            >
+              <View style={styles.navIcon}>
+                {tab.icon(active ? theme.colors.brandPrimary : theme.colors.ink500)}
               </View>
               <Text style={[styles.navLabel, active && styles.navLabelActive]}>{tab.label}</Text>
               {active && <View style={styles.navDot} />}
@@ -146,42 +188,72 @@ export function DeliveryDashboardScreen({ session, onSignOut }: Props) {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#F7F8FA' },
-  topBar: {
+  root: { flex: 1, backgroundColor: theme.colors.brandCanvasDark },
+  header: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     paddingHorizontal: 20,
     paddingVertical: 12,
-    backgroundColor: '#FFFFFF',
+    backgroundColor: theme.colors.white,
     borderBottomWidth: 1,
-    borderBottomColor: '#F3F4F6',
+    borderBottomColor: theme.colors.lineLight,
     gap: 10,
   },
-  brandLogo: { width: 34, height: 34, borderRadius: 8 },
-  brandName: { color: '#1C2434', fontSize: 20, fontWeight: '900', letterSpacing: 0.5 },
-  brandBadge: {
-    backgroundColor: '#F3F4F6',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
+  headerLeft: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, minWidth: 0 },
+  brandLogo: { width: 42, height: 42 },
+  headerInfoCol: { flex: 1, minWidth: 0 },
+  microLabel: {
+    color: theme.colors.brandPrimary,
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 0.7,
   },
-  brandSub: {
-    color: '#6B7280',
-    fontSize: 11,
-    fontWeight: '700',
+  partnerTitle: {
+    color: theme.colors.ink900,
+    fontSize: 13.5,
+    fontWeight: '800',
+    marginTop: 1,
   },
+  headerRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  statusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  statusPillOnline: { backgroundColor: '#DCFCE7' },
+  statusPillOffline: {
+    backgroundColor: theme.colors.brandPrimarySoft,
+    borderWidth: 1,
+    borderColor: theme.colors.brandRedBorder,
+  },
+  statusDot: { width: 7, height: 7, borderRadius: 3.5 },
+  statusPillText: { fontSize: 10.5, fontWeight: '900', letterSpacing: 0.4 },
+  iconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: theme.colors.lineLight,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+
   content: { flex: 1 },
   tabContainer: { flex: 1 },
   hiddenTab: { display: 'none' },
   loading: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  loadingText: { color: '#9CA3AF', fontSize: 15 },
+  loadingText: { color: theme.colors.ink400, fontSize: 15, fontWeight: '600' },
+
   bottomNav: {
     flexDirection: 'row',
-    backgroundColor: '#FFFFFF',
+    backgroundColor: theme.colors.white,
     borderTopWidth: 1,
-    borderTopColor: '#F3F4F6',
+    borderTopColor: theme.colors.lineLight,
     paddingBottom: 8,
-    elevation: 20,
+    elevation: 16,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: -4 },
     shadowOpacity: 0.05,
@@ -189,15 +261,14 @@ const styles = StyleSheet.create({
   },
   navItem: { flex: 1, alignItems: 'center', paddingTop: 10, position: 'relative' },
   navIcon: { alignItems: 'center', justifyContent: 'center', height: 24 },
-  navIconActive: { },
-  navLabel: { fontSize: 10, color: '#9CA3AF', fontWeight: '600', marginTop: 2 },
-  navLabelActive: { color: '#F5A623', fontWeight: '700' },
+  navLabel: { fontSize: 10.5, color: theme.colors.ink500, fontWeight: '600', marginTop: 2 },
+  navLabelActive: { color: theme.colors.brandPrimary, fontWeight: '800' },
   navDot: {
     position: 'absolute',
     bottom: 0,
     width: 4,
     height: 4,
     borderRadius: 2,
-    backgroundColor: '#F5A623',
+    backgroundColor: theme.colors.brandPrimary,
   },
 });

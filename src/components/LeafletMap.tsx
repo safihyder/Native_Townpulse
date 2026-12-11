@@ -13,6 +13,10 @@ interface LeafletMapProps {
   routeDestination?: { lat: number; lng: number } | null;
   polylinePoints?: { latitude: number; longitude: number }[];
   bottomPadding?: number;
+  partnerLabel?: string;
+  pickupLabel?: string;
+  dropoffLabel?: string;
+  onTouchStateChange?: (isInteracting: boolean) => void;
 }
 
 export default function LeafletMap({
@@ -25,6 +29,10 @@ export default function LeafletMap({
   routeDestination,
   polylinePoints,
   bottomPadding = 300,
+  partnerLabel = 'Partner',
+  pickupLabel = 'Restaurant',
+  dropoffLabel = 'Your Location',
+  onTouchStateChange,
 }: LeafletMapProps) {
   const webviewRef = useRef<WebView>(null);
 
@@ -35,19 +43,22 @@ export default function LeafletMap({
     return `if(window.updateMapState){window.updateMapState('${s}');}true;`;
   };
 
+  const buildStatePayload = () => ({
+    partner: partnerCoords,
+    heading: partnerHeading,
+    pickup: pickupCoords,
+    dropoff: dropoffCoords,
+    routeOrigin: routeOrigin ?? pickupCoords,
+    routeDestination: routeDestination ?? dropoffCoords,
+    polyline: polylinePoints ?? [],
+    partnerLabel,
+    pickupLabel,
+    dropoffLabel,
+  });
+
   useEffect(() => {
     if (!webviewRef.current) return;
-    webviewRef.current.injectJavaScript(
-      buildJs({
-        partner: partnerCoords,
-        heading: partnerHeading,
-        pickup: pickupCoords,
-        dropoff: dropoffCoords,
-        routeOrigin: routeOrigin ?? pickupCoords,
-        routeDestination: routeDestination ?? dropoffCoords,
-        polyline: polylinePoints ?? [],
-      })
-    );
+    webviewRef.current.injectJavaScript(buildJs(buildStatePayload()));
   }, [
     partnerCoords,
     partnerHeading,
@@ -56,21 +67,14 @@ export default function LeafletMap({
     routeOrigin,
     routeDestination,
     polylinePoints,
+    partnerLabel,
+    pickupLabel,
+    dropoffLabel,
   ]);
 
   const onLoadEnd = () => {
     if (!webviewRef.current) return;
-    webviewRef.current.injectJavaScript(
-      buildJs({
-        partner: partnerCoords,
-        heading: partnerHeading,
-        pickup: pickupCoords,
-        dropoff: dropoffCoords,
-        routeOrigin: routeOrigin ?? pickupCoords,
-        routeDestination: routeDestination ?? dropoffCoords,
-        polyline: polylinePoints ?? [],
-      })
-    );
+    webviewRef.current.injectJavaScript(buildJs(buildStatePayload()));
   };
 
   const API_BASE = appConfig.apiBaseUrl;
@@ -92,7 +96,7 @@ export default function LeafletMap({
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
 html,body{height:100%;overflow:hidden;background:#f8f9fa;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;}
-#map{width:100%;height:100%}
+#map{width:100%;height:100%;touch-action:none;}
 
 /* ── Floating "Fit Route" button (Zomato/Swiggy style) ────────────── */
 .fit-route-btn{
@@ -213,42 +217,71 @@ var navMarker = null, pickupMarker = null, dropoffMarker = null;
 var distLabel = null;
 window._routePoints = [];
 
-// When user drags or pinches map, pause automatic camera snapping
-map.on('dragstart', function(){ if(!_isProgrammaticMove) isFollowing = false; });
-map.on('zoomstart', function(){ if(!_isProgrammaticMove) isFollowing = false; });
+// When user drags or pinches map, pause automatic camera snapping and notify RN
+function notifyMapTouch(active) {
+  if (window.ReactNativeWebView && window.ReactNativeWebView.postMessage) {
+    window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'MAP_TOUCH', active: !!active }));
+  }
+}
+var mapEl = document.getElementById('map');
+if (mapEl) {
+  mapEl.addEventListener('touchstart', function(){ notifyMapTouch(true); }, { passive: true });
+  mapEl.addEventListener('pointerdown', function(){ notifyMapTouch(true); }, { passive: true });
+  mapEl.addEventListener('touchend', function(){ notifyMapTouch(false); }, { passive: true });
+  mapEl.addEventListener('touchcancel', function(){ notifyMapTouch(false); }, { passive: true });
+  mapEl.addEventListener('pointerup', function(){ notifyMapTouch(false); }, { passive: true });
+  mapEl.addEventListener('pointercancel', function(){ notifyMapTouch(false); }, { passive: true });
+}
+map.on('dragstart', function(){ if(!_isProgrammaticMove) isFollowing = false; notifyMapTouch(true); });
+map.on('zoomstart', function(){ if(!_isProgrammaticMove) isFollowing = false; notifyMapTouch(true); });
+map.on('dragend', function(){ notifyMapTouch(false); });
+map.on('zoomend', function(){ notifyMapTouch(false); });
 
 // ── ICONS ──────────────────────────────────────────────────────────────
-function makeScooterHtml(heading) {
+function escHtml(str) {
+  return String(str || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+var currentLabels = { partner: 'Partner', pickup: 'Restaurant', dropoff: 'Your Location' };
+
+function makeScooterHtml(heading, label) {
   return '<div class="scooter-wrap">'
     + '<div class="scooter-glow"></div>'
     + '<div class="scooter-shadow"></div>'
     + '<img class="scooter-img" src="' + SCOOTER_B64 + '" style="transform:translate(-50%,-50%) rotate(' + heading + 'deg)" />'
-    + '<div class="scooter-label">Partner</div>'
+    + '<div class="scooter-label">' + escHtml(label || currentLabels.partner) + '</div>'
     + '</div>';
+}
+
+function makeRestaurantIcon(label) {
+  return L.divIcon({
+    className: '', iconSize: [80, 72], iconAnchor: [40, 68],
+    html: '<div class="swiggy-pin">'
+        + '  <div class="pin-badge pin-badge-rest">' + escHtml(label || currentLabels.pickup) + '</div>'
+        + '  <div class="pin-circle" style="background:#EA580C;">🍳</div>'
+        + '  <div class="pin-tail" style="border-top:10px solid #EA580C;"></div>'
+        + '</div>'
+  });
+}
+
+function makeHouseIcon(label) {
+  return L.divIcon({
+    className: '', iconSize: [90, 72], iconAnchor: [45, 68],
+    html: '<div class="swiggy-pin">'
+        + '  <div class="pin-badge pin-badge-cust">' + escHtml(label || currentLabels.dropoff) + '</div>'
+        + '  <div class="pin-circle" style="background:#16A34A;">🏠</div>'
+        + '  <div class="pin-tail" style="border-top:10px solid #16A34A;"></div>'
+        + '</div>'
+  });
 }
 
 var navIcon = L.divIcon({
   className: '', iconSize: [56, 72], iconAnchor: [28, 36],
-  html: makeScooterHtml(0)
+  html: makeScooterHtml(0, currentLabels.partner)
 });
 
-var restaurantIcon = L.divIcon({
-  className: '', iconSize: [80, 72], iconAnchor: [40, 68],
-  html: '<div class="swiggy-pin">'
-      + '  <div class="pin-badge pin-badge-rest">Restaurant</div>'
-      + '  <div class="pin-circle" style="background:#EA580C;">🍳</div>'
-      + '  <div class="pin-tail" style="border-top:10px solid #EA580C;"></div>'
-      + '</div>'
-});
+var restaurantIcon = makeRestaurantIcon(currentLabels.pickup);
 
-var houseIcon = L.divIcon({
-  className: '', iconSize: [90, 72], iconAnchor: [45, 68],
-  html: '<div class="swiggy-pin">'
-      + '  <div class="pin-badge pin-badge-cust">Your Location</div>'
-      + '  <div class="pin-circle" style="background:#16A34A;">🏠</div>'
-      + '  <div class="pin-tail" style="border-top:10px solid #16A34A;"></div>'
-      + '</div>'
-});
+var houseIcon = makeHouseIcon(currentLabels.dropoff);
 
 // ── DECODE POLYLINE HELPER ───────────────────────────────────────────
 function decodePolyline(str) {
@@ -489,18 +522,34 @@ window.updateMapState = function(s) {
   try {
     var st = JSON.parse(s);
 
+    if (st.partnerLabel) currentLabels.partner = st.partnerLabel;
+    if (st.pickupLabel) currentLabels.pickup = st.pickupLabel;
+    if (st.dropoffLabel) currentLabels.dropoff = st.dropoffLabel;
+
     // 1. Restaurant pin
     if (st.pickup && st.pickup.lat) {
       var rll = [st.pickup.lat, st.pickup.lng];
-      if (!pickupMarker) pickupMarker = L.marker(rll, { icon: restaurantIcon, zIndexOffset: 400 }).addTo(map);
-      else pickupMarker.setLatLng(rll);
+      if (!pickupMarker) {
+        restaurantIcon = makeRestaurantIcon(currentLabels.pickup);
+        pickupMarker = L.marker(rll, { icon: restaurantIcon, zIndexOffset: 400 }).addTo(map);
+      } else {
+        pickupMarker.setLatLng(rll);
+        var rel = pickupMarker.getElement();
+        if (rel) { var rb = rel.querySelector('.pin-badge-rest'); if (rb) rb.textContent = currentLabels.pickup; }
+      }
     }
 
     // 2. Customer pin
     if (st.dropoff && st.dropoff.lat) {
       var cll = [st.dropoff.lat, st.dropoff.lng];
-      if (!dropoffMarker) dropoffMarker = L.marker(cll, { icon: houseIcon, zIndexOffset: 450 }).addTo(map);
-      else dropoffMarker.setLatLng(cll);
+      if (!dropoffMarker) {
+        houseIcon = makeHouseIcon(currentLabels.dropoff);
+        dropoffMarker = L.marker(cll, { icon: houseIcon, zIndexOffset: 450 }).addTo(map);
+      } else {
+        dropoffMarker.setLatLng(cll);
+        var cel = dropoffMarker.getElement();
+        if (cel) { var cb = cel.querySelector('.pin-badge-cust'); if (cb) cb.textContent = currentLabels.dropoff; }
+      }
     }
 
     // 3. Partner scooter marker
@@ -509,6 +558,10 @@ window.updateMapState = function(s) {
       var heading = st.heading || 0;
 
       if (!navMarker) {
+        navIcon = L.divIcon({
+          className: '', iconSize: [56, 72], iconAnchor: [28, 36],
+          html: makeScooterHtml(heading, currentLabels.partner)
+        });
         navMarker = L.marker([lat, lng], { icon: navIcon, zIndexOffset: 1000 }).addTo(map);
         currentHeading = heading;
         window._lastTargetLat = lat;
@@ -519,6 +572,8 @@ window.updateMapState = function(s) {
           if (img) img.style.transform = 'translate(-50%,-50%) rotate(' + heading + 'deg)';
         }
       } else {
+        var sel = navMarker.getElement();
+        if (sel) { var sl = sel.querySelector('.scooter-label'); if (sl) sl.textContent = currentLabels.partner; }
         var coordsChanged = (window._lastTargetLat !== lat || window._lastTargetLng !== lng);
         var headingChanged = (heading !== currentHeading);
         if (coordsChanged || headingChanged) {
@@ -551,7 +606,11 @@ window.updateMapState = function(s) {
       var lls = st.polyline.map(function(p){ return [p.latitude, p.longitude]; });
       drawRoute(lls);
     } else if (st.routeOrigin && st.routeDestination) {
-      var fetchKey = st.routeOrigin.lat + ',' + st.routeOrigin.lng + '|' + st.routeDestination.lat + ',' + st.routeDestination.lng;
+      var oLat = Number(st.routeOrigin.lat).toFixed(4);
+      var oLng = Number(st.routeOrigin.lng).toFixed(4);
+      var dLat = Number(st.routeDestination.lat).toFixed(4);
+      var dLng = Number(st.routeDestination.lng).toFixed(4);
+      var fetchKey = oLat + ',' + oLng + '|' + dLat + ',' + dLng;
       if (fetchKey !== window._lastRouteFetchKey) {
         window._lastRouteFetchKey = fetchKey;
         fetchRoadRoute(st.routeOrigin, st.routeDestination);
@@ -573,17 +632,32 @@ window.updateMapState = function(s) {
   }, []);
 
   return (
-    <View style={StyleSheet.absoluteFill}>
+    <View
+      style={StyleSheet.absoluteFill}
+      onTouchStart={() => onTouchStateChange?.(true)}
+      onTouchEnd={() => onTouchStateChange?.(false)}
+      onTouchCancel={() => onTouchStateChange?.(false)}
+    >
       <WebView
         ref={webviewRef}
         source={{ html: htmlContent }}
         style={StyleSheet.absoluteFill}
         scrollEnabled={false}
+        nestedScrollEnabled
         originWhitelist={['*']}
         javaScriptEnabled
         domStorageEnabled
         allowFileAccess
         onLoadEnd={onLoadEnd}
+        onMessage={(event) => {
+          if (!onTouchStateChange) return;
+          try {
+            const msg = JSON.parse(event.nativeEvent.data);
+            if (msg?.type === 'MAP_TOUCH') {
+              onTouchStateChange(!!msg.active);
+            }
+          } catch {}
+        }}
       />
     </View>
   );

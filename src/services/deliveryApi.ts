@@ -21,6 +21,59 @@ async function authFetch(
   return json;
 }
 
+export type DeliverySettingsSnapshot = {
+  profile: {
+    name: string;
+    email?: string;
+    phone?: string;
+    profilePic?: string;
+    mode: 'OFFLINE' | 'ONLINE_AVAILABLE' | 'ONLINE_BUSY' | 'PAUSED';
+    hasActiveOrder: boolean;
+    statusReason: string;
+    assignedCity: string;
+    vehicleType: string;
+    assignedArea: { id: string; name: string; city: string } | null;
+  };
+  notificationSettings: {
+    nearbyOrderAlerts: boolean;
+    maxDispatchRadiusKm: number;
+  };
+  bankDetails: {
+    accountName: string;
+    accountNumberLast4: string;
+    ifsc: string;
+    isVerified: boolean;
+    hasAccount: boolean;
+  };
+};
+
+export async function getDeliverySettings(idToken: string): Promise<DeliverySettingsSnapshot> {
+  const response = await authFetch('/api/delivery-partner/settings', idToken);
+  return response.settings;
+}
+
+export async function updateDeliverySettings(
+  idToken: string,
+  update: {
+    deliveryProfile?: {
+      notificationSettings?: {
+        nearbyOrderAlerts?: boolean;
+        maxDispatchRadiusKm?: number;
+      };
+    };
+    bankDetails?: {
+      accountName: string;
+      accountNumber: string;
+      ifsc: string;
+    };
+  },
+) {
+  return authFetch('/api/auth/update-user', idToken, {
+    method: 'PATCH',
+    body: JSON.stringify(update),
+  });
+}
+
 // ─── Presence ────────────────────────────────────────────────────────────────
 
 export type DeliveryModeCoords = {
@@ -55,10 +108,19 @@ export async function updateLiveLocation(
   lat: number,
   lng: number,
   heading?: number,
+  speedKmph?: number,
+  accuracyMeters?: number,
 ) {
   return authFetch('/api/delivery-partner/location', idToken, {
     method: 'PATCH',
-    body: JSON.stringify({ lat, lng, heading, clientTimestamp: new Date().toISOString() }),
+    body: JSON.stringify({
+      lat,
+      lng,
+      heading,
+      speedKmph,
+      accuracyMeters,
+      clientTimestamp: new Date().toISOString(),
+    }),
   });
 }
 
@@ -131,8 +193,8 @@ export async function getMyWallet(idToken: string) {
   return authFetch('/api/delivery-partner/wallet', idToken);
 }
 
-export async function getWalletTransactions(idToken: string, page = 1) {
-  return authFetch(`/api/delivery-partner/wallet/transactions?page=${page}`, idToken);
+export async function getWalletTransactions(idToken: string, page = 1, limit = 20) {
+  return authFetch(`/api/delivery-partner/wallet/transactions?page=${page}&limit=${limit}`, idToken);
 }
 
 // ─── Analytics ────────────────────────────────────────────────────────────────

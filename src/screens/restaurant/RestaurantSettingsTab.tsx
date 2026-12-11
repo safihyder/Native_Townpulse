@@ -115,21 +115,13 @@ export function RestaurantSettingsTab({
   const [editCity, setEditCity] = useState(restaurant?.address?.city || '');
   const [editPincode, setEditPincode] = useState(restaurant?.address?.pincode || '');
   const [stagedBanners, setStagedBanners] = useState<StagedAsset[]>([]);
+  const [bannersToRemove, setBannersToRemove] = useState<string[]>([]);
   const [stagedLogo, setStagedLogo] = useState<StagedAsset | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [uploadProgress, setUploadProgress] = useState({ active: false, pct: 0 });
 
-  // Commercial markup
-  const [itemMarkupInput, setItemMarkupInput] = useState(
-    restaurant?.flags?.itemMarkupPercent != null
-      ? String(restaurant.flags.itemMarkupPercent)
-      : '',
-  );
-
-  // Compliance & KYC
-  const [gstin, setGstin] = useState(restaurant?.gstin || '');
+  // Compliance & KYC (FSSAI editable by owner; GSTIN/PAN managed by Admin)
   const [fssaiNumber, setFssaiNumber] = useState(restaurant?.fssaiNumber || '');
-  const [pan, setPan] = useState(restaurant?.pan || '');
   const [stagedGstCert, setStagedGstCert] = useState<StagedAsset | null>(null);
   const [stagedFssaiCert, setStagedFssaiCert] = useState<StagedAsset | null>(null);
 
@@ -265,6 +257,20 @@ export function RestaurantSettingsTab({
 
   const handleToggleManualClose = async (val: boolean) => {
     setManualClosed(val);
+    setRestaurant((prev: any) =>
+      prev
+        ? {
+            ...prev,
+            isOpen: !val,
+            manualStatus: {
+              ...(prev.manualStatus || {}),
+              isClosed: val,
+              closedSince: val ? new Date().toISOString() : null,
+              reason: manualReason,
+            },
+          }
+        : prev,
+    );
     try {
       await patchRestaurant({ manualStatus: { isClosed: val, reason: manualReason } });
     } catch (err: any) {
@@ -327,54 +333,10 @@ export function RestaurantSettingsTab({
     }
   };
 
-  const handleSaveMarkup = async () => {
-    const trimmed = itemMarkupInput.trim();
-    let parsedMarkup: number | null = null;
-    if (trimmed !== '') {
-      const n = Number(trimmed);
-      if (Number.isNaN(n) || n < 0 || n > 50) {
-        showToast({
-          type: 'error',
-          title: 'Invalid Markup',
-          body: 'Item markup must be between 0% and 50% (or leave blank to inherit zone markup).',
-        });
-        return;
-      }
-      parsedMarkup = n;
-    }
-    try {
-      setIsSaving(true);
-      await patchRestaurant({
-        flags: {
-          ...(restaurant?.flags || {}),
-          itemMarkupPercent: parsedMarkup,
-        },
-      });
-      showToast({ type: 'success', title: 'Saved', body: 'Store markup settings updated.' });
-    } catch (err: any) {
-      showToast({ type: 'error', title: 'Save Error', body: err.message });
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
   const handleSaveCompliance = async () => {
-    const cleanGstin = gstin.trim().toUpperCase();
     const cleanFssai = fssaiNumber.trim();
-    const cleanPan = pan.trim().toUpperCase();
-    if (
-      cleanGstin &&
-      !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(cleanGstin)
-    ) {
-      showToast({ type: 'error', title: 'Invalid GSTIN', body: 'Enter a valid 15-character GSTIN.' });
-      return;
-    }
     if (cleanFssai && !/^\d{14}$/.test(cleanFssai)) {
       showToast({ type: 'error', title: 'Invalid FSSAI', body: 'FSSAI number must be 14 digits.' });
-      return;
-    }
-    if (cleanPan && !/^[A-Z]{5}[0-9]{4}[A-Z]{1}$/.test(cleanPan)) {
-      showToast({ type: 'error', title: 'Invalid PAN', body: 'Enter a valid 10-character PAN.' });
       return;
     }
     try {
@@ -396,9 +358,7 @@ export function RestaurantSettingsTab({
       }
       setUploadProgress({ active: false, pct: 0 });
       await patchRestaurant({
-        gstin: cleanGstin || null,
         fssaiNumber: cleanFssai || null,
-        pan: cleanPan || null,
       });
       showToast({ type: 'success', title: 'Saved', body: 'Compliance & KYC details updated.' });
     } catch (err: any) {
@@ -469,24 +429,10 @@ export function RestaurantSettingsTab({
     setShowCalendar(null);
   };
 
-  const handleRemoveBannerImage = async (imageUrl: string) => {
-    try {
-      const res = await apiFetch(`/api/restaurants/${restaurant.restaurantId}/banner/remove`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ imageUrl }),
-      });
-      if (res.success && res.restaurant) {
-        setRestaurant(res.restaurant);
-        showToast({ type: 'success', title: 'Banner Removed', body: 'Banner image removed.' });
-      }
-    } catch (err: any) {
-      showToast({
-        type: 'error',
-        title: 'Error',
-        body: err?.message || 'Failed to remove banner',
-      });
-    }
+  const toggleBannerForRemoval = (imageUrl: string) => {
+    setBannersToRemove(prev =>
+      prev.includes(imageUrl) ? prev.filter(u => u !== imageUrl) : [...prev, imageUrl],
+    );
   };
 
   const pickBannersLocally = async () => {
@@ -495,7 +441,8 @@ export function RestaurantSettingsTab({
       : restaurant?.banner
         ? 1
         : 0;
-    const slotsLeft = Math.max(0, 8 - uploadedCount - stagedBanners.length);
+    const keptCount = Math.max(0, uploadedCount - bannersToRemove.length);
+    const slotsLeft = Math.max(0, 8 - keptCount - stagedBanners.length);
     if (slotsLeft === 0) {
       showToast({ type: 'warning', title: 'Limit Reached', body: 'You have 8 banners already.' });
       return;
@@ -588,6 +535,24 @@ export function RestaurantSettingsTab({
     try {
       setIsSaving(true);
       const token = await getToken();
+      if (bannersToRemove.length > 0) {
+        for (const imageUrl of bannersToRemove) {
+          const rmRes = await apiFetch(
+            `/api/restaurants/${restaurant.restaurantId}/banner/remove`,
+            {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ imageUrl }),
+            },
+          );
+          if (rmRes.success && rmRes.restaurant) {
+            setRestaurant((prev: any) =>
+              prev ? { ...prev, banner: rmRes.restaurant.banner } : prev,
+            );
+          }
+        }
+        setBannersToRemove([]);
+      }
       if (stagedLogo) {
         const updated = await uploadSingleAsset('logo', stagedLogo, token);
         setRestaurant((prev: any) => (prev ? { ...prev, logo: updated.logo } : prev));
@@ -707,7 +672,7 @@ export function RestaurantSettingsTab({
                   ● {isRestaurantOpen ? 'OPEN NOW' : 'CLOSED'}
                 </Text>
               </View>
-              {!!restaurant?.status && (
+              {!!restaurant?.status && restaurant.status !== 'ACTIVE' && (
                 <View style={s.statusDarkPill}>
                   <Text style={s.statusDarkPillText}>{restaurant.status}</Text>
                 </View>
@@ -728,15 +693,6 @@ export function RestaurantSettingsTab({
             </Text>
             <Text style={s.heroStatLabel}>Radius</Text>
           </View>
-          <View style={s.heroStatDivider} />
-          <View style={s.heroStatTile}>
-            <Text style={[s.heroStatVal, { color: '#FB7185' }]}>
-              {restaurant?.flags?.itemMarkupPercent != null
-                ? `${restaurant.flags.itemMarkupPercent}%`
-                : 'Zone'}
-            </Text>
-            <Text style={s.heroStatLabel}>Markup</Text>
-          </View>
         </View>
       </View>
 
@@ -748,6 +704,7 @@ export function RestaurantSettingsTab({
             <Pressable
               onPress={() => {
                 setIsEditing(true);
+                setBannersToRemove([]);
                 setEditName(restaurant?.name || '');
                 setEditDesc(restaurant?.description || '');
                 setEditType(
@@ -776,19 +733,28 @@ export function RestaurantSettingsTab({
             showsHorizontalScrollIndicator={false}
             style={{ marginBottom: 12 }}
           >
-            {bannerList.map((url: string, index: number) => (
-              <View key={index} style={{ marginRight: 10, position: 'relative' }}>
-                <Image source={{ uri: url }} style={s.bannerPreviewImg} resizeMode="cover" />
-                {isEditing && (
-                  <Pressable
-                    onPress={() => handleRemoveBannerImage(url)}
-                    style={s.bannerDeleteBtn}
-                  >
-                    <Text style={s.bannerDeleteText}>✕ Delete</Text>
-                  </Pressable>
-                )}
-              </View>
-            ))}
+            {bannerList.map((url: string, index: number) => {
+              const marked = bannersToRemove.includes(url);
+              return (
+                <View key={index} style={{ marginRight: 10, position: 'relative' }}>
+                  <Image
+                    source={{ uri: url }}
+                    style={[s.bannerPreviewImg, marked && { opacity: 0.35 }]}
+                    resizeMode="cover"
+                  />
+                  {isEditing && (
+                    <Pressable
+                      onPress={() => toggleBannerForRemoval(url)}
+                      style={[s.bannerDeleteBtn, marked && { backgroundColor: theme.colors.brandPrimary }]}
+                    >
+                      <Text style={s.bannerDeleteText}>
+                        {marked ? '↺ Undo' : '✕ Remove'}
+                      </Text>
+                    </Pressable>
+                  )}
+                </View>
+              );
+            })}
           </ScrollView>
         )}
 
@@ -960,16 +926,29 @@ export function RestaurantSettingsTab({
               {stagedLogo && <Text style={s.pendingBadge}>Pending upload</Text>}
             </View>
 
-            <Text style={s.label}>Banners ({bannerList.length + stagedBanners.length}/8)</Text>
-            {bannerList.map((url: string, i: number) => (
-              <View key={`up-${i}`} style={s.bannerRow}>
-                <Image source={{ uri: url }} style={s.bannerMiniImg} resizeMode="cover" />
-                <Text style={s.uploadedTag}>Uploaded</Text>
-                <Pressable onPress={() => handleRemoveBannerImage(url)} style={s.removeMiniBtn}>
-                  <Text style={s.removeMiniBtnText}>✕</Text>
-                </Pressable>
-              </View>
-            ))}
+            <Text style={s.label}>
+              Banners ({Math.max(0, bannerList.length - bannersToRemove.length) + stagedBanners.length}/8)
+              {bannersToRemove.length > 0 ? ` · ${bannersToRemove.length} marked to remove` : ''}
+            </Text>
+            {bannerList.map((url: string, i: number) => {
+              const marked = bannersToRemove.includes(url);
+              return (
+                <View key={`up-${i}`} style={[s.bannerRow, marked && { opacity: 0.55 }]}>
+                  <Image source={{ uri: url }} style={s.bannerMiniImg} resizeMode="cover" />
+                  <Text style={marked ? s.pendingBadge : s.uploadedTag}>
+                    {marked ? 'Will remove on save' : 'Uploaded'}
+                  </Text>
+                  <Pressable
+                    onPress={() => toggleBannerForRemoval(url)}
+                    style={[s.removeMiniBtn, marked && { backgroundColor: theme.colors.lineLight }]}
+                  >
+                    <Text style={[s.removeMiniBtnText, marked && { color: theme.colors.ink900 }]}>
+                      {marked ? 'Undo' : '✕'}
+                    </Text>
+                  </Pressable>
+                </View>
+              );
+            })}
             {stagedBanners.map((asset, i) => (
               <View key={`st-${i}`} style={s.bannerRow}>
                 <Image source={{ uri: asset.uri }} style={s.bannerMiniImg} resizeMode="cover" />
@@ -983,10 +962,11 @@ export function RestaurantSettingsTab({
               </View>
             ))}
 
-            {bannerList.length + stagedBanners.length < 8 && (
+            {Math.max(0, bannerList.length - bannersToRemove.length) + stagedBanners.length < 8 && (
               <Pressable style={s.addBannerBtn} onPress={pickBannersLocally}>
                 <Text style={s.addBannerBtnText}>
-                  + Add Banners (up to {8 - bannerList.length - stagedBanners.length} more)
+                  + Add Banners (up to{' '}
+                  {8 - Math.max(0, bannerList.length - bannersToRemove.length) - stagedBanners.length} more)
                 </Text>
               </Pressable>
             )}
@@ -998,6 +978,7 @@ export function RestaurantSettingsTab({
                   onPress={() => {
                     setIsEditing(false);
                     setStagedBanners([]);
+                    setBannersToRemove([]);
                     setStagedLogo(null);
                   }}
                   variant="secondary"
@@ -1006,8 +987,8 @@ export function RestaurantSettingsTab({
               <View style={{ flex: 1.5 }}>
                 <PrimaryBtn
                   label={`Save${stagedBanners.length + (stagedLogo ? 1 : 0) > 0
-                      ? ` & Upload (${stagedBanners.length + (stagedLogo ? 1 : 0)})`
-                      : ' Profile'
+                    ? ` & Upload (${stagedBanners.length + (stagedLogo ? 1 : 0)})`
+                    : ' Profile'
                     }`}
                   onPress={handleSaveRestaurant}
                   loading={isSaving}
@@ -1018,45 +999,40 @@ export function RestaurantSettingsTab({
         )}
       </View>
 
-      {/* Commercial & Pricing Markup */}
+      {/* Pricing & Commission (Read-only, managed by TownPulse Admin) */}
       <View style={s.card}>
-        <Text style={s.cardTitle}>Pricing & Markup</Text>
-        <Text style={s.muted}>
-          Restaurant-wide markup (0–50%) overrides delivery zone markup unless an item sets its own.
+        <View style={s.cardHeadRow}>
+          <Text style={[s.cardTitle, { flex: 1, flexShrink: 1, marginBottom: 0 }]}>
+            Pricing & Commission
+          </Text>
+          <View style={s.adminOnlyPill}>
+            <Text style={s.adminOnlyPillText}>Admin Managed</Text>
+          </View>
+        </View>
+        <Text style={[s.muted, { marginTop: 6 }]}>
+          Platform commission rate is configured by your TownPulse Area Manager / Admin.
         </Text>
-        <Text style={s.label}>Item Markup % (optional)</Text>
-        <View style={{ flexDirection: 'row', gap: 10, alignItems: 'center' }}>
-          <TextInput
-            style={[s.input, { flex: 1 }]}
-            value={itemMarkupInput}
-            onChangeText={t => setItemMarkupInput(t.replace(/[^0-9.]/g, ''))}
-            placeholder="Blank = inherit area markup"
-            placeholderTextColor={theme.colors.ink400}
-            keyboardType="numeric"
-          />
-          <TouchableOpacity
-            style={s.darkSmallBtn}
-            onPress={handleSaveMarkup}
-            disabled={isSaving}
-          >
-            <Text style={s.darkSmallBtnText}>Save</Text>
-          </TouchableOpacity>
+        <View style={s.readOnlyTile}>
+          <Text style={s.readOnlyLabel}>Commission Rate</Text>
+          <Text style={s.readOnlyVal}>{commissionDisplay}</Text>
         </View>
       </View>
 
       {/* Compliance & KYC */}
       <View style={s.card}>
         <Text style={s.cardTitle}>Compliance & KYC Documents</Text>
-        <Text style={s.label}>GSTIN (15-character)</Text>
-        <TextInput
-          style={s.input}
-          value={gstin}
-          onChangeText={t => setGstin(t.toUpperCase())}
-          placeholder="15-character GSTIN"
-          placeholderTextColor={theme.colors.ink400}
-          maxLength={15}
-          autoCapitalize="characters"
-        />
+
+        <View style={s.readOnlyGrid}>
+          <View style={s.readOnlyTile}>
+            <Text style={s.readOnlyLabel}>GSTIN (Admin Managed)</Text>
+            <Text style={s.readOnlyVal}>{restaurant?.gstin || 'Not set'}</Text>
+          </View>
+          <View style={s.readOnlyTile}>
+            <Text style={s.readOnlyLabel}>PAN (Admin Managed)</Text>
+            <Text style={s.readOnlyVal}>{restaurant?.pan || 'Not set'}</Text>
+          </View>
+        </View>
+
         <View style={s.docRow}>
           {(stagedGstCert?.uri || restaurant?.gstCertificate) && (
             <Image
@@ -1105,16 +1081,6 @@ export function RestaurantSettingsTab({
           </Pressable>
         </View>
 
-        <Text style={s.label}>PAN (optional, 10-character)</Text>
-        <TextInput
-          style={s.input}
-          value={pan}
-          onChangeText={t => setPan(t.toUpperCase())}
-          placeholder="10-character PAN"
-          placeholderTextColor={theme.colors.ink400}
-          maxLength={10}
-          autoCapitalize="characters"
-        />
         <View style={{ marginTop: 14 }}>
           <PrimaryBtn
             label="Save Compliance & Documents"
@@ -1609,6 +1575,7 @@ const s = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    flexWrap: 'wrap',
     marginBottom: 10,
     gap: 8,
   },
@@ -1746,8 +1713,26 @@ const s = StyleSheet.create({
   },
   addBannerBtnText: { color: '#15803D', fontSize: 12.5, fontWeight: '800' },
 
-  docRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 8 },
+  docRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 10 },
   docThumb: { width: 48, height: 48, borderRadius: 8, backgroundColor: theme.colors.lineLight },
+  adminOnlyPill: {
+    backgroundColor: theme.colors.lineLight,
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  adminOnlyPillText: { color: theme.colors.ink500, fontSize: 10.5, fontWeight: '800' },
+  readOnlyGrid: { flexDirection: 'row', gap: 10, marginTop: 4 },
+  readOnlyTile: {
+    flex: 1,
+    backgroundColor: theme.colors.brandCanvasDark,
+    borderWidth: 1,
+    borderColor: theme.colors.lineLight,
+    borderRadius: 12,
+    padding: 10,
+  },
+  readOnlyLabel: { fontSize: 10.5, fontWeight: '700', color: theme.colors.ink500 },
+  readOnlyVal: { fontSize: 13.5, fontWeight: '800', color: theme.colors.ink900, marginTop: 3 },
   razorpayPill: {
     backgroundColor: '#ECFDF5',
     paddingHorizontal: 8,

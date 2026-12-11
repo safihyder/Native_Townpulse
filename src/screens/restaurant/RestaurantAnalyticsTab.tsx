@@ -701,7 +701,6 @@ export function RestaurantAnalyticsTab({ dashboard, apiFetch }: Props) {
           <StatCard label="Commission" value={`${commRate}%`} bg={theme.colors.lineLight} accent={theme.colors.dark} />
           <StatCard label="Rating" value={`${dashboard?.rating ?? 0} ★`} bg={theme.colors.brandPrimarySoft} accent={theme.colors.brandPrimary} />
           <StatCard label="Reviews" value={`${dashboard?.numReviews ?? 0}`} bg={theme.colors.lineLight} accent={theme.colors.dark} />
-          <StatCard label="Avg Prep Time" value={dashboard?.averagePrepMinutes != null ? `${dashboard.averagePrepMinutes} min` : '--'} bg="#ECFDF5" accent="#16A34A" />
           <StatCard label="Avg Order Value" value={`\u20B9${avgOrderValue}`} bg={theme.colors.brandPrimarySoft} accent={theme.colors.brandPrimary} />
         </View>
       </View>

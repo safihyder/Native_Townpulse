@@ -226,9 +226,32 @@ function App(): React.JSX.Element {
     };
 
     const unsubscribe = auth().onAuthStateChanged(initializeApp);
+    const unsubscribeIdToken = auth().onIdTokenChanged(firebaseUser => {
+      if (!firebaseUser) return;
+
+      firebaseUser
+        .getIdToken()
+        .then(idToken => {
+          if (!isMounted) return;
+          setDashboardSession(currentSession => {
+            if (
+              !currentSession ||
+              currentSession.firebase.uid !== firebaseUser.uid ||
+              currentSession.idToken === idToken
+            ) {
+              return currentSession;
+            }
+            return { ...currentSession, idToken };
+          });
+        })
+        .catch(error => {
+          console.warn('[Auth] Failed to refresh Firebase ID token:', error);
+        });
+    });
     return () => {
       isMounted = false;
       unsubscribe();
+      unsubscribeIdToken();
     };
   }, []);
 

@@ -32,6 +32,7 @@ import {
 } from '../../components/SvgIcons';
 import { useCart } from '../../context/CartContext';
 import { LocationSelectorModal } from './LocationSelectorModal';
+import { resolveItemPricing } from '../../utils/itemPricing';
 
 const { width: SCREEN_W } = Dimensions.get('window');
 const BANNER_W = SCREEN_W - 40;
@@ -330,8 +331,7 @@ export function UserHomeTab({
     const imgUrl = it.images?.[0] || it.image;
     const rId = it.restaurant?.restaurantId || it.restaurant?._id || it.restaurantId;
     const rName = it.restaurant?.name || it.restaurantName || 'Restaurant';
-    const price = it.effectivePrice ?? it.price ?? 0;
-    const origPrice = it.originalPrice;
+    const { displayPrice, originalPrice } = resolveItemPricing(it);
 
     return (
       <TouchableOpacity
@@ -359,10 +359,10 @@ export function UserHomeTab({
             </View>
           )}
           <View style={[s.priceTag, { flexDirection: 'row', alignItems: 'center', gap: 4 }]}>
-            {origPrice && origPrice > price ? (
-              <Text style={s.origPriceTagText}>₹{origPrice}</Text>
+            {originalPrice != null && originalPrice > displayPrice ? (
+              <Text style={s.origPriceTagText}>₹{originalPrice}</Text>
             ) : null}
-            <Text style={s.priceTagText}>₹{price}</Text>
+            <Text style={s.priceTagText}>₹{displayPrice}</Text>
           </View>
         </View>
 

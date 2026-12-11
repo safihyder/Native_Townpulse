@@ -1,14 +1,39 @@
-import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  ActivityIndicator,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { getMyAnalytics } from '../../services/deliveryApi';
-import { MoneyIcon, WalletIcon, BankIcon, ScooterIcon, ClockIcon, LocationPinIcon } from '../../components/SvgIcons';
+import {
+  BankIcon,
+  ClockIcon,
+  LocationPinIcon,
+  MoneyIcon,
+  ScooterIcon,
+  WalletIcon,
+} from '../../components/SvgIcons';
+import { theme } from '../../theme/tokens';
 
 type Props = { idToken: string };
 
-function StatCard({ label, value, sub, color }: { label: string; value: string; sub?: string; color?: string }) {
+function StatCard({
+  label,
+  value,
+  sub,
+  color,
+}: {
+  label: string;
+  value: string;
+  sub?: string;
+  color?: string;
+}) {
   return (
     <View style={styles.statCard}>
-      <Text style={[styles.statValue, color ? { color } : {}]}>{value}</Text>
+      <Text style={[styles.statValue, color ? { color } : undefined]}>{value}</Text>
       <Text style={styles.statLabel}>{label}</Text>
       {sub ? <Text style={styles.statSub}>{sub}</Text> : null}
     </View>
@@ -16,66 +41,144 @@ function StatCard({ label, value, sub, color }: { label: string; value: string; 
 }
 
 function TripRow({ trip, index }: { trip: any; index: number }) {
-  const mins = trip.durationSeconds ? Math.floor(trip.durationSeconds / 60) : null;
-  const secs = trip.durationSeconds ? trip.durationSeconds % 60 : null;
-  const km = trip.distanceMeters ? (trip.distanceMeters / 1000).toFixed(1) : null;
+  const durationSeconds = trip.metrics?.durationSeconds ?? trip.durationSeconds;
+  const distanceMeters = trip.metrics?.distanceMeters ?? trip.distanceMeters;
+  const deliveredAt = trip.timeline?.deliveredAt ?? trip.deliveredAt ?? trip.timeline?.assignedAt;
+  const mins = durationSeconds ? Math.floor(durationSeconds / 60) : null;
+  const secs = durationSeconds ? durationSeconds % 60 : null;
+  const km = distanceMeters ? (distanceMeters / 1000).toFixed(1) : null;
+
+  const title =
+    trip.pickup?.label ||
+    (trip.orderCode ? `Order #${trip.orderCode}` : trip.orderId ? `Order #${String(trip.orderId).slice(-6)}` : `Trip #${index + 1}`);
+
   return (
     <View style={styles.tripRow}>
       <View style={styles.tripIndex}>
         <Text style={styles.tripIndexText}>#{index + 1}</Text>
       </View>
-      <View style={{ flex: 1, marginLeft: 12 }}>
+      <View style={styles.tripBody}>
+        <View style={styles.tripTopRow}>
+          <Text style={styles.tripTitle} numberOfLines={1}>
+            {title}
+          </Text>
+          {trip.status && (
+            <View style={styles.tripStatusPill}>
+              <Text style={styles.tripStatusText}>{String(trip.status).replace(/_/g, ' ')}</Text>
+            </View>
+          )}
+        </View>
         <Text style={styles.tripDate}>
-          {trip.deliveredAt ? new Date(trip.deliveredAt).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '--'}
+          {deliveredAt
+            ? new Date(deliveredAt).toLocaleDateString('en-IN', {
+                day: 'numeric',
+                month: 'short',
+                hour: '2-digit',
+                minute: '2-digit',
+              })
+            : '--'}
+          {trip.orderCode && trip.pickup?.label ? ` · #${trip.orderCode}` : ''}
         </Text>
-        {mins !== null && <View style={{flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2}}><ClockIcon size={12} color="#9CA3AF" /><Text style={styles.tripMeta}>{mins}m {secs}s</Text></View>}
-        {km && <View style={{flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2}}><LocationPinIcon size={12} color="#9CA3AF" /><Text style={styles.tripMeta}>{km} km</Text></View>}
+        <View style={styles.tripMetaRow}>
+          {mins !== null && (
+            <View style={styles.tripMetaItem}>
+              <ClockIcon size={12} color={theme.colors.ink500} />
+              <Text style={styles.tripMeta}>
+                {mins}m {secs}s
+              </Text>
+            </View>
+          )}
+          {km && (
+            <View style={styles.tripMetaItem}>
+              <LocationPinIcon size={12} color={theme.colors.brandPrimary} />
+              <Text style={styles.tripMeta}>{km} km</Text>
+            </View>
+          )}
+        </View>
       </View>
     </View>
   );
 }
 
-// NOTE: GET /api/delivery-partner/analytics is NOT in the pushed backend.
-// The deliveryApi.getMyAnalytics() function automatically falls back to
-// deriving analytics from the wallet endpoint.
 export function DeliveryAnalyticsTab({ idToken }: Props) {
   const [analytics, setAnalytics] = useState<any>(null);
+  const [partnerRatings, setPartnerRatings] = useState<any>(null);
   const [trips, setTrips] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
 
-  useEffect(() => {
-    (async () => {
+  const loadAnalytics = useCallback(
+    async (isRefresh = false) => {
+      if (isRefresh) setRefreshing(true);
+      else setLoading(true);
       try {
         const res = await getMyAnalytics(idToken);
-        setAnalytics(res.analytics || {});
-        setTrips(res.recentTrips || []);
-      } catch { /* silent */ }
-      finally { setLoading(false); }
-    })();
-  }, [idToken]);
+        setAnalytics(res?.analytics || {});
+        setPartnerRatings(res?.partnerRatings || {});
+        setTrips(res?.recentTrips || []);
+      } catch {
+        // silent
+      } finally {
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [idToken],
+  );
 
-  if (loading) return <View style={styles.center}><ActivityIndicator color="#F5A623" size="large" /></View>;
+  useEffect(() => {
+    loadAnalytics(false);
+  }, [loadAnalytics]);
+
+  if (loading && !analytics) {
+    return (
+      <View style={styles.center}>
+        <ActivityIndicator color={theme.colors.brandPrimary} size="large" />
+      </View>
+    );
+  }
 
   const a = analytics || {};
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 100 }}>
-      <Text style={styles.pageTitle}>Analytics</Text>
-
-      {/* Total Distance & Earnings — Hero Stat */}
-      <View style={[styles.heroCard, { backgroundColor: '#10B981', marginBottom: 16 }]}>
-        <Text style={styles.heroLabel}>Total Distance Travelled</Text>
-        <Text style={styles.heroValue}>{a.totalDistanceKm ?? 0} km</Text>
-        <Text style={styles.heroSub}>
-          Total Earnings: ₹{a.totalEarnings ?? 0} ({a.totalDistanceKm ?? 0} km × ₹{a.perKmRate}/km)
-        </Text>
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={styles.scrollContent}
+      showsVerticalScrollIndicator={false}
+      refreshControl={
+        <RefreshControl
+          refreshing={refreshing}
+          onRefresh={() => loadAnalytics(true)}
+          colors={[theme.colors.brandPrimary]}
+          tintColor={theme.colors.brandPrimary}
+        />
+      }
+    >
+      <View style={styles.headerBlock}>
+        <Text style={styles.headerMicro}>PERFORMANCE</Text>
+        <Text style={styles.pageTitle}>Delivery Analytics</Text>
       </View>
 
-      {/* Avg Delivery Time — Hero Stat */}
+      {/* Dark Hero Stat Card */}
       <View style={styles.heroCard}>
-        <Text style={styles.heroLabel}>Avg. Delivery Time</Text>
-        <Text style={styles.heroValue}>{a.avgDeliveryFormatted ?? '--'}</Text>
-        <Text style={styles.heroSub}>Calculated from {a.totalDeliveries ?? 0} deliveries</Text>
+        <Text style={styles.heroMicro}>TOTAL DISTANCE TRAVELLED</Text>
+        <Text style={styles.heroValue}>{Number(a.totalDistanceKm ?? 0).toFixed(1)} km</Text>
+        <Text style={styles.heroSub}>
+          Total Earnings: ₹{Number(a.totalEarnings ?? 0).toFixed(0)} ({Number(a.totalDistanceKm ?? 0).toFixed(1)} km × ₹{a.perKmRate ?? 10}/km)
+        </Text>
+
+        <View style={styles.heroDivider} />
+
+        <View style={styles.heroBottomRow}>
+          <View>
+            <Text style={styles.heroBottomLabel}>AVG. DELIVERY TIME</Text>
+            <Text style={styles.heroBottomValue}>{a.avgDeliveryFormatted ?? '--'}</Text>
+          </View>
+          <View style={{ alignItems: 'flex-end' }}>
+            <Text style={styles.heroBottomLabel}>COMPLETED</Text>
+            <Text style={styles.heroBottomValue}>{a.totalDeliveries ?? 0} trips</Text>
+          </View>
+        </View>
       </View>
 
       {/* Grid Stats */}
@@ -83,44 +186,80 @@ export function DeliveryAnalyticsTab({ idToken }: Props) {
         <StatCard label="Total Deliveries" value={String(a.totalDeliveries ?? 0)} />
         <StatCard label="Online Orders" value={String(a.totalOnlineOrders ?? 0)} />
         <StatCard label="COD Orders" value={String(a.totalCODOrders ?? 0)} />
-        <StatCard label="Total Earnings" value={`₹${Number(a.totalEarnings ?? 0).toFixed(0)}`} color="#22C55E" />
+        <StatCard
+          label="Customer Rating"
+          value={Number(partnerRatings?.averageRating ?? 0).toFixed(1)}
+          sub={`${partnerRatings?.reviewCount ?? 0} reviews`}
+          color={theme.colors.brandPrimary}
+        />
+        <StatCard
+          label="Total Earnings"
+          value={`₹${Number(a.totalEarnings ?? 0).toFixed(0)}`}
+          color={theme.colors.success}
+        />
       </View>
 
       {/* Cash Tracking */}
       <View style={styles.cashTrackCard}>
         <View style={styles.cashTrackRow}>
-          <View style={{flexDirection: 'row', alignItems: 'center', gap: 8}}>
-            <MoneyIcon size={18} color="#6B7280" />
+          <View style={styles.cashTrackLeft}>
+            <MoneyIcon size={18} color={theme.colors.ink500} />
             <Text style={styles.cashTrackLabel}>Total Cash Collected</Text>
           </View>
-          <Text style={styles.cashTrackValue}>{`₹${Number(a.totalCashCollected ?? 0).toFixed(2)}`}</Text>
+          <Text style={styles.cashTrackValue}>
+            ₹{Number(a.totalCashCollected ?? 0).toFixed(2)}
+          </Text>
         </View>
         <View style={styles.cashTrackRow}>
-          <View style={{flexDirection: 'row', alignItems: 'center', gap: 8}}>
-            <WalletIcon size={18} color="#6B7280" />
+          <View style={styles.cashTrackLeft}>
+            <WalletIcon size={18} color={theme.colors.brandPrimary} />
             <Text style={styles.cashTrackLabel}>Current Cash in Hand</Text>
           </View>
-          <Text style={[styles.cashTrackValue, { color: '#2563EB' }]}>{`₹${Number(a.currentCashInHand ?? 0).toFixed(2)}`}</Text>
+          <Text style={[styles.cashTrackValue, { color: theme.colors.brandPrimary }]}>
+            ₹{Number(a.currentCashInHand ?? 0).toFixed(2)}
+          </Text>
         </View>
         <View style={[styles.cashTrackRow, { borderBottomWidth: 0 }]}>
-          <View style={{flexDirection: 'row', alignItems: 'center', gap: 8}}>
-            <BankIcon size={18} color="#6B7280" />
+          <View style={styles.cashTrackLeft}>
+            <BankIcon size={18} color={theme.colors.success} />
             <Text style={styles.cashTrackLabel}>Earnings Balance</Text>
           </View>
-          <Text style={[styles.cashTrackValue, { color: '#22C55E' }]}>{`₹${Number(a.currentEarningsBalance ?? 0).toFixed(2)}`}</Text>
+          <Text style={[styles.cashTrackValue, { color: theme.colors.success }]}>
+            ₹{Number(a.currentEarningsBalance ?? 0).toFixed(2)}
+          </Text>
         </View>
       </View>
+
+      {partnerRatings?.recentReviews?.length > 0 && (
+        <>
+          <Text style={styles.sectionTitle}>Customer Feedback</Text>
+          <View style={styles.tripList}>
+            {partnerRatings.recentReviews.map((review: any, index: number) => (
+              <View key={`${review._id || review.createdAt || index}`} style={styles.tripRow}>
+                <View style={styles.tripBody}>
+                  <Text style={styles.tripTitle}>{review.rating} / 5 stars</Text>
+                  <Text style={styles.tripDate}>
+                    {review.comment || 'No written feedback'}
+                  </Text>
+                </View>
+              </View>
+            ))}
+          </View>
+        </>
+      )}
 
       {/* Recent Trips */}
       <Text style={styles.sectionTitle}>Recent Trips</Text>
       {trips.length === 0 ? (
         <View style={styles.emptyBox}>
-          <ScooterIcon size={40} color="#9CA3AF" />
+          <ScooterIcon size={40} color={theme.colors.ink400} />
           <Text style={styles.emptyText}>No completed trips yet</Text>
         </View>
       ) : (
         <View style={styles.tripList}>
-          {trips.map((t: any, i: number) => <TripRow key={t.tripId || t.id || i} trip={t} index={i} />)}
+          {trips.map((t: any, i: number) => (
+            <TripRow key={t.tripId || t.orderId || t.id || i} trip={t} index={i} />
+          ))}
         </View>
       )}
     </ScrollView>
@@ -128,68 +267,166 @@ export function DeliveryAnalyticsTab({ idToken }: Props) {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#F9FAFB' },
-  center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  pageTitle: { fontSize: 28, fontWeight: '900', color: '#1C2434', marginHorizontal: 20, marginTop: 20, marginBottom: 16 },
+  container: { flex: 1, backgroundColor: theme.colors.brandCanvasDark },
+  scrollContent: { paddingBottom: 100, paddingTop: 16 },
+  center: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: theme.colors.brandCanvasDark,
+  },
+  headerBlock: { marginHorizontal: 20, marginBottom: 16 },
+  headerMicro: {
+    fontSize: 11,
+    fontWeight: '800',
+    color: theme.colors.brandPrimary,
+    letterSpacing: 0.8,
+  },
+  pageTitle: {
+    fontSize: 26,
+    fontWeight: '900',
+    color: theme.colors.ink900,
+    marginTop: 2,
+  },
 
   heroCard: {
-    marginHorizontal: 20, borderRadius: 16, backgroundColor: '#F5A623',
-    padding: 28, marginBottom: 20, alignItems: 'center',
-    shadowColor: '#000', shadowOpacity: 0.08, shadowRadius: 12, elevation: 4,
-    shadowOffset: { width: 0, height: 4 },
+    marginHorizontal: 20,
+    borderRadius: 20,
+    backgroundColor: theme.colors.dark,
+    padding: 20,
+    marginBottom: 14,
+    ...theme.shadow.card,
   },
-  heroLabel: { color: 'rgba(255,255,255,0.8)', fontSize: 13, fontWeight: '600', marginBottom: 6 },
-  heroValue: { color: '#fff', fontSize: 42, fontWeight: '900', letterSpacing: 1 },
-  heroSub: { color: 'rgba(255,255,255,0.65)', fontSize: 12, marginTop: 6 },
+  heroMicro: {
+    color: theme.colors.brandRedLight,
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 0.8,
+    marginBottom: 6,
+  },
+  heroValue: { color: theme.colors.white, fontSize: 34, fontWeight: '900' },
+  heroSub: { color: theme.colors.ink400, fontSize: 12, marginTop: 4, fontWeight: '600' },
+  heroDivider: {
+    height: 1,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    marginVertical: 14,
+  },
+  heroBottomRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  heroBottomLabel: { fontSize: 10, fontWeight: '700', color: theme.colors.ink400 },
+  heroBottomValue: { fontSize: 16, fontWeight: '800', color: theme.colors.white, marginTop: 2 },
 
-  statsGrid: { flexDirection: 'row', flexWrap: 'wrap', paddingHorizontal: 14, marginBottom: 16 },
-  statCard: {
-    width: '46%', margin: '2%', backgroundColor: '#FFFFFF', borderRadius: 12,
-    padding: 14, alignItems: 'center',
-    shadowColor: '#000', shadowOpacity: 0.03, shadowRadius: 8, elevation: 2,
-    shadowOffset: { width: 0, height: 2 },
+  statsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    paddingHorizontal: 14,
+    marginBottom: 12,
   },
-  statValue: { fontSize: 20, fontWeight: '900', color: '#1C2434' },
-  statLabel: { fontSize: 10, color: '#9CA3AF', fontWeight: '600', textAlign: 'center', marginTop: 4 },
-  statSub: { fontSize: 11, color: '#9CA3AF', marginTop: 2 },
+  statCard: {
+    width: '46%',
+    margin: '2%',
+    backgroundColor: theme.colors.white,
+    borderRadius: 16,
+    padding: 14,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: theme.colors.line,
+  },
+  statValue: { fontSize: 20, fontWeight: '900', color: theme.colors.ink900 },
+  statLabel: {
+    fontSize: 11,
+    color: theme.colors.ink500,
+    fontWeight: '700',
+    textAlign: 'center',
+    marginTop: 4,
+  },
+  statSub: { fontSize: 11, color: theme.colors.ink400, marginTop: 2 },
 
   cashTrackCard: {
-    marginHorizontal: 20, backgroundColor: '#FFFFFF', borderRadius: 16,
-    padding: 20, marginBottom: 24,
-    shadowColor: '#000', shadowOpacity: 0.03, shadowRadius: 8, elevation: 2,
-    shadowOffset: { width: 0, height: 2 },
+    marginHorizontal: 20,
+    backgroundColor: theme.colors.white,
+    borderRadius: 18,
+    paddingHorizontal: 18,
+    paddingVertical: 6,
+    marginBottom: 20,
+    borderWidth: 1,
+    borderColor: theme.colors.line,
   },
   cashTrackRow: {
-    flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
-    paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#F3F4F6',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 13,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.lineLight,
   },
-  cashTrackLabel: { fontSize: 14, color: '#6B7280', fontWeight: '500' },
-  cashTrackValue: { fontSize: 16, fontWeight: '800', color: '#1C2434' },
+  cashTrackLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  cashTrackLabel: { fontSize: 13, color: theme.colors.ink700, fontWeight: '600' },
+  cashTrackValue: { fontSize: 15, fontWeight: '900', color: theme.colors.ink900 },
 
-  sectionTitle: { fontSize: 20, fontWeight: '900', color: '#1C2434', marginHorizontal: 20, marginBottom: 12 },
+  sectionTitle: {
+    fontSize: 19,
+    fontWeight: '900',
+    color: theme.colors.ink900,
+    marginHorizontal: 20,
+    marginBottom: 12,
+  },
 
   tripList: {
-    backgroundColor: '#FFFFFF', marginHorizontal: 20, borderRadius: 16,
-    shadowColor: '#000', shadowOpacity: 0.03, shadowRadius: 8, elevation: 2,
-    shadowOffset: { width: 0, height: 2 }, overflow: 'hidden',
+    backgroundColor: theme.colors.white,
+    marginHorizontal: 20,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: theme.colors.line,
+    overflow: 'hidden',
   },
   tripRow: {
-    flexDirection: 'row', alignItems: 'center', padding: 16,
-    borderBottomWidth: 1, borderBottomColor: '#F3F4F6',
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 15,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.lineLight,
   },
   tripIndex: {
-    width: 32, height: 32, borderRadius: 10, backgroundColor: '#FEF3C7',
-    justifyContent: 'center', alignItems: 'center',
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    backgroundColor: theme.colors.brandPrimarySoft,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
-  tripIndexText: { fontSize: 11, fontWeight: '800', color: '#F5A623' },
-  tripDate: { fontSize: 14, fontWeight: '700', color: '#1C2434' },
-  tripMeta: { fontSize: 12, color: '#9CA3AF' },
+  tripIndexText: { fontSize: 11, fontWeight: '900', color: theme.colors.brandPrimary },
+  tripBody: { flex: 1, marginLeft: 12 },
+  tripTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  tripTitle: { flex: 1, fontSize: 14, fontWeight: '800', color: theme.colors.ink900 },
+  tripStatusPill: {
+    backgroundColor: theme.colors.lineLight,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  tripStatusText: { fontSize: 10, fontWeight: '700', color: theme.colors.ink700 },
+  tripDate: { fontSize: 12, color: theme.colors.ink500, marginTop: 2 },
+  tripMetaRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 5 },
+  tripMetaItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  tripMeta: { fontSize: 12, color: theme.colors.ink500, fontWeight: '600' },
 
   emptyBox: {
-    alignItems: 'center', paddingVertical: 48, marginHorizontal: 20,
-    backgroundColor: '#F9FAFB', borderRadius: 16,
-    borderWidth: 1, borderColor: '#F3F4F6',
+    alignItems: 'center',
+    paddingVertical: 44,
+    marginHorizontal: 20,
+    backgroundColor: theme.colors.white,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: theme.colors.line,
   },
-  emptyIcon: { fontSize: 40 },
-  emptyText: { color: '#9CA3AF', marginTop: 8, fontSize: 15, fontWeight: '500' },
+  emptyText: { color: theme.colors.ink500, marginTop: 8, fontSize: 14, fontWeight: '600' },
 });

@@ -1,5 +1,5 @@
 /**
- * OrderReviewScreen.tsx — Rate delivered restaurant & delivery partner orders
+ * OrderReviewScreen.tsx — Rate restaurants from delivered orders
  */
 import React, { useState } from 'react';
 import {
@@ -17,6 +17,7 @@ import { appConfig } from '../../config/appConfig';
 import { useToast } from '../../context/ToastContext';
 import { PressableScale } from '../../components/PressableScale';
 import { ChevronLeftIcon, StarIcon } from '../../components/SvgIcons';
+import { getRestaurantById } from '../../services/userApi';
 import { theme } from '../../theme/tokens';
 
 type Props = {
@@ -32,9 +33,10 @@ export default function OrderReviewScreen({ idToken, order, onSubmitted, onClose
   const [comment, setComment] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const hasDelivery = order.fulfillment?.type === 'DELIVERY' && order.delivery?.partnerId;
   const restaurantId =
-    typeof order.restaurantId === 'object' ? order.restaurantId?._id : order.restaurantId;
+    typeof order.restaurantId === 'object'
+      ? order.restaurantId?.restaurantId || order.restaurantId?._id
+      : order.restaurantId;
 
   const handleSubmit = async () => {
     if (rating === 0) {
@@ -48,42 +50,26 @@ export default function OrderReviewScreen({ idToken, order, onSubmitted, onClose
 
     setSubmitting(true);
     try {
-      const promises = [
-        fetch(`${appConfig.apiBaseUrl}/api/reviews`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
-          body: JSON.stringify({
-            reviewType: 'RESTAURANT',
-            restaurantId,
-            orderId: order.orderId,
-            rating,
-            comment: comment.trim(),
-            isVerifiedPurchase: true,
-          }),
-        }),
-      ];
-
-      if (hasDelivery) {
-        promises.push(
-          fetch(`${appConfig.apiBaseUrl}/api/reviews`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
-            body: JSON.stringify({
-              reviewType: 'DELIVERY',
-              deliveryPartnerId: order.delivery.partnerId,
-              orderId: order.orderId,
-              rating,
-              comment: comment.trim(),
-              isVerifiedPurchase: true,
-            }),
-          }),
-        );
+      if (!restaurantId) throw new Error('Could not identify the restaurant for this order.');
+      const restaurant = await getRestaurantById(String(restaurantId));
+      const publicRestaurantId = restaurant?.restaurantId;
+      if (typeof publicRestaurantId !== 'string' || !publicRestaurantId.trim()) {
+        throw new Error('Could not identify the restaurant for this order.');
       }
 
-      const results = await Promise.all(promises);
-      if (!results.every(res => res.ok)) {
-        const errJson = await results[0].json().catch(() => ({}));
-        throw new Error(errJson?.message || 'Some reviews failed to submit.');
+      const response = await fetch(`${appConfig.apiBaseUrl}/api/reviews`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+        body: JSON.stringify({
+          restaurantId: publicRestaurantId,
+          rating,
+          comment: comment.trim(),
+          isVerifiedPurchase: true,
+        }),
+      });
+      const responseJson = await response.json().catch(() => ({}));
+      if (!response.ok || responseJson?.success === false) {
+        throw new Error(responseJson?.message || responseJson?.error || 'Could not submit review.');
       }
 
       showToast({ type: 'success', title: 'Thank You!', body: 'Your feedback helps us improve.' });
@@ -125,7 +111,7 @@ export default function OrderReviewScreen({ idToken, order, onSubmitted, onClose
 
         <Text style={st.feedbackTitle}>How was your order?</Text>
         <Text style={st.feedbackSub}>
-          Rate the food quality{hasDelivery ? ' and delivery experience' : ''}.
+          Rate the restaurant and food quality.
         </Text>
 
         <View style={st.starRow}>

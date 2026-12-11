@@ -20,7 +20,11 @@ import ReactNativeBlobUtil from 'react-native-blob-util';
 import { appConfig } from '../../config/appConfig';
 import { useToast } from '../../context/ToastContext';
 import { PressableScale } from '../../components/PressableScale';
-import { getCurrentPosition, requestLocationPermission } from '../../services/locationService';
+import {
+  getCurrentPosition,
+  requestLocationPermission,
+  reverseGeocodeDetails,
+} from '../../services/locationService';
 import { MapAddressPickerModal } from './MapAddressPickerModal';
 import { ChevronLeftIcon } from '../../components/SvgIcons';
 import { theme } from '../../theme/tokens';
@@ -199,20 +203,11 @@ export default function ApplicationFormScreen({ idToken, onBack }: Props) {
   };
 
   const applyReverseGeocode = async (lat: number, lng: number) => {
-    try {
-      const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1&accept-language=en`;
-      const res = await fetch(url, { headers: { 'User-Agent': 'TownPulseApp/1.0' } });
-      const data = await res.json();
-      if (data?.address) {
-        const a = data.address;
-        const streetVal = [a.road, a.suburb, a.neighbourhood].filter(Boolean).join(', ');
-        if (streetVal && !rStreet) setRStreet(streetVal);
-        const cityVal = a.city || a.town || a.village || a.county || '';
-        if (cityVal && !rCity) setRCity(cityVal);
-        if (a.state && !rState) setRState(a.state);
-        if (a.postcode && !rZip) setRZip(a.postcode.replace(/\D/g, '').slice(0, 6));
-      }
-    } catch {}
+    const address = await reverseGeocodeDetails({ latitude: lat, longitude: lng });
+    if (address.street && !rStreet) setRStreet(address.street);
+    if (address.city && !rCity) setRCity(address.city);
+    if (address.state && !rState) setRState(address.state);
+    if (address.postcode && !rZip) setRZip(address.postcode.replace(/\D/g, '').slice(0, 6));
   };
 
   const fetchMyLocation = async (silent = false) => {

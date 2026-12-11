@@ -9,6 +9,7 @@ import OrderTrackingScreen from './OrderTrackingScreen';
 import OrderReviewScreen from './OrderReviewScreen';
 import ProfileTab from './ProfileTab';
 import ApplicationFormScreen from './ApplicationFormScreen';
+import { DeliveryPartnerRatingPrompt } from './DeliveryPartnerRatingPrompt';
 import { CartProvider, useCart } from '../../context/CartContext';
 import { useToast } from '../../context/ToastContext';
 
@@ -186,7 +187,10 @@ function DashboardInner({ session, onSignOut, onSessionUpdate }: Props) {
 export function UserDashboardScreen({ session, onSignOut, onSessionUpdate }: Props) {
   return (
     <CartProvider>
-      <DashboardInner session={session} onSignOut={onSignOut} onSessionUpdate={onSessionUpdate} />
+      <>
+        <DashboardInner session={session} onSignOut={onSignOut} onSessionUpdate={onSessionUpdate} />
+        <DeliveryPartnerRatingPrompt idToken={session.idToken} />
+      </>
     </CartProvider>
   );
 }

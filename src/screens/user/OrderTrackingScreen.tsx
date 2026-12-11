@@ -116,6 +116,7 @@ export default function OrderTrackingScreen({ order: initialOrder, idToken, onBa
   const { showToast } = useToast();
   const [order, setOrder] = useState(initialOrder);
   const [cancelling, setCancelling] = useState(false);
+  const [isMapInteracting, setIsMapInteracting] = useState(false);
   const [partnerLoc, setPartnerLoc] = useState<{ lat: number; lng: number } | null>(
     initialOrder.delivery?.tracking?.lastKnownLocation ?? null,
   );
@@ -155,15 +156,8 @@ export default function OrderTrackingScreen({ order: initialOrder, idToken, onBa
       const pts = decodePolyline(polyStr);
       if (pts.length > 1) return pts;
     }
-    if (pickup && customer) {
-      const origin = partnerNormalized ?? pickup;
-      return [
-        { latitude: origin.lat, longitude: origin.lng },
-        { latitude: customer.lat, longitude: customer.lng },
-      ];
-    }
     return [];
-  }, [order.delivery?.routePreview?.polyline, pickup, customer, partnerNormalized]);
+  }, [order.delivery?.routePreview?.polyline]);
 
   const currentStep = getStepProgress(upperStatus);
 
@@ -386,7 +380,12 @@ export default function OrderTrackingScreen({ order: initialOrder, idToken, onBa
         <ChevronLeftIcon size={20} color={theme.colors.ink900} />
       </TouchableOpacity>
 
-      <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false} bounces={false}>
+      <ScrollView
+        style={{ flex: 1 }}
+        showsVerticalScrollIndicator={false}
+        bounces={false}
+        scrollEnabled={!isMapInteracting}
+      >
         {/* ── Map or Takeaway Hero ─────────────────────────────────────── */}
         {order.fulfillment?.type === 'DELIVERY' ? (
           <View style={st.mapWrap}>
@@ -402,6 +401,7 @@ export default function OrderTrackingScreen({ order: initialOrder, idToken, onBa
               routeDestination={customer}
               polylinePoints={polylinePoints}
               bottomPadding={300}
+              onTouchStateChange={setIsMapInteracting}
             />
 
             {!partnerLoc && isActive && !order.delivery?.routePreview?.polyline && (

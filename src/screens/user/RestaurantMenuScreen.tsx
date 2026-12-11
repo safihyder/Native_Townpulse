@@ -25,6 +25,7 @@ import { useCart } from '../../context/CartContext';
 import { useToast } from '../../context/ToastContext';
 import { useRestaurantSocket } from '../../hooks/useRestaurantSocket';
 import { theme } from '../../theme/tokens';
+import { resolveItemPricing } from '../../utils/itemPricing';
 import CustomizeSheet, { CustomizableItem } from './CustomizeSheet';
 import {
   ChevronLeftIcon,
@@ -47,6 +48,7 @@ interface MenuItem {
   description?: string;
   category: string;
   price: number;
+  displayPrice?: number;
   effectivePrice?: number;
   originalPrice?: number | null;
   isVeg: boolean;
@@ -54,7 +56,15 @@ interface MenuItem {
   isBestSeller?: boolean;
   images?: string[];
   hasVariants?: boolean;
-  variants?: { name: string; price: number; originalPrice?: number | null; isDefault?: boolean; addOns?: any[] }[];
+  variants?: {
+    name: string;
+    price: number;
+    displayPrice?: number;
+    effectivePrice?: number;
+    originalPrice?: number | null;
+    isDefault?: boolean;
+    addOns?: any[];
+  }[];
   globalAddOns?: any[];
   prepTimeMinutes?: number;
   isCombo?: boolean;
@@ -99,19 +109,11 @@ async function apiFetch(path: string) {
 }
 
 function effectivePrice(item: MenuItem): number {
-  if (item.hasVariants && item.variants?.length) {
-    const def = item.variants.find(v => v.isDefault) ?? item.variants[0];
-    return def.price;
-  }
-  return item.effectivePrice ?? item.price;
+  return resolveItemPricing(item).displayPrice;
 }
 
 function effectiveOriginalPrice(item: MenuItem): number | null {
-  if (item.hasVariants && item.variants?.length) {
-    const def = item.variants.find(v => v.isDefault) ?? item.variants[0];
-    return def.originalPrice ?? null;
-  }
-  return item.originalPrice ?? null;
+  return resolveItemPricing(item).originalPrice;
 }
 
 // ── Qty Control ────────────────────────────────────────────────────────────────

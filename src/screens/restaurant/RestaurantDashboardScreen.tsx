@@ -218,12 +218,21 @@ export function RestaurantDashboardScreen({ currentStepLabel, onSignOut, session
   }, [apiFetch, token, showToast]);
 
   // Live open/close status
+  const isManuallyClosed = Boolean(
+    restaurant?.manualStatus?.isClosed &&
+    restaurant?.manualStatus?.closedSince &&
+    (Date.now() - new Date(restaurant.manualStatus.closedSince).getTime()) / (1000 * 60 * 60) <= 24,
+  );
   const liveIsOpen = restaurant?.restaurantId !== undefined
     ? statusMap[restaurant.restaurantId]
     : undefined;
-  const isRestaurantOpen = liveIsOpen !== undefined
+  const isRestaurantOpen = isManuallyClosed
+    ? false
+    : restaurant?.isOpen !== undefined
+    ? Boolean(restaurant.isOpen)
+    : liveIsOpen !== undefined
     ? liveIsOpen
-    : restaurant?.isOpen !== false;
+    : true;
 
   const renderTab = () => {
     if (tokenLoading || !token || isBusy) {

@@ -237,6 +237,14 @@ export const getCoupons = async (token?: string, restaurantId?: string) => {
   }
 };
 
+export const getPendingDeliveryPartnerReviews = (token: string) =>
+  get('/api/reviews/delivery-partner/pending', token);
+
+export const submitDeliveryPartnerReview = (
+  token: string,
+  review: { orderId: string; rating: number; comment?: string },
+) => post('/api/reviews/delivery-partner', review, token);
+
 /** GET /api/auth/addresses — User's saved addresses */
 export const getAddresses = (token: string) => get('/api/auth/addresses', token);
 
