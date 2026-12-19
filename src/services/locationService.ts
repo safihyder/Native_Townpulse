@@ -11,14 +11,6 @@ export type LocationResult = {
   address: string;
 };
 
-export type ReverseGeocodeResult = {
-  fullAddress: string;
-  street: string;
-  city: string;
-  state: string;
-  postcode: string;
-};
-
 /**
  * Request location permission on Android.
  * Returns true if granted.
@@ -46,12 +38,14 @@ export async function requestLocationPermission(): Promise<boolean> {
 /**
  * Get the user's current position.
  * 
- * Prefer a fresh GPS fix for address selection, then fall back to a network fix
- * if GPS is unavailable.
+ * Strategy (same as Zomato / Google Maps):
+ *   1. Try network/WiFi first (enableHighAccuracy: false) — fast, works indoors
+ *   2. If that fails, try GPS satellite (enableHighAccuracy: true) — precise, needs sky
+ *   3. Accept cached positions up to 60 seconds old to avoid unnecessary waits
  */
 export function getCurrentPosition(): Promise<LocationCoords> {
   return new Promise((resolve, reject) => {
-    // ATTEMPT 1: Fresh, high-accuracy GPS position
+    // ATTEMPT 1: Network/WiFi location (fast, works indoors)
     Geolocation.getCurrentPosition(
       (position) => {
         resolve({
@@ -59,27 +53,28 @@ export function getCurrentPosition(): Promise<LocationCoords> {
           longitude: position.coords.longitude,
         });
       },
-      () => {
-        // GPS unavailable — use the network provider as a fallback
+      (error) => {
+        // Network provider failed — try GPS hardware as fallback
         Geolocation.getCurrentPosition(
           (pos) => resolve({ latitude: pos.coords.latitude, longitude: pos.coords.longitude }),
           (err2) => reject(err2),
-          { enableHighAccuracy: false, timeout: 10000, maximumAge: 15000 },
+          { enableHighAccuracy: true, timeout: 20000, maximumAge: 60000 },
         );
       },
       {
-        enableHighAccuracy: true,
-        timeout: 20000,
-        maximumAge: 0,
+        enableHighAccuracy: false,  // Network/WiFi first — fast
+        timeout: 10000,
+        maximumAge: 60000,          // Accept 60s-old cached position
       },
     );
   });
 }
 
 /**
- * Reverse geocode coordinates to address details using Nominatim.
+ * Reverse geocode coordinates to a human-readable address using the
+ * free Nominatim (OpenStreetMap) API. No API key needed.
  */
-export async function reverseGeocodeDetails(coords: LocationCoords): Promise<ReverseGeocodeResult> {
+export async function reverseGeocode(coords: LocationCoords): Promise<string> {
   try {
     const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${coords.latitude}&lon=${coords.longitude}&zoom=18&addressdetails=1&accept-language=en`;
     const response = await fetch(url, {
@@ -89,35 +84,17 @@ export async function reverseGeocodeDetails(coords: LocationCoords): Promise<Rev
 
     if (data?.address) {
       const a = data.address;
-      const uniqueParts = (parts: string[]) =>
-        parts.filter((part, index) => part && parts.findIndex(value => value.toLowerCase() === part.toLowerCase()) === index);
-      const street = uniqueParts([
-        [a.house_number, a.road || a.residential || a.pedestrian || a.footway].filter(Boolean).join(' '),
-        a.neighbourhood || a.quarter,
-        a.suburb,
-      ]).join(', ');
-      const city = a.city || a.town || a.village || a.municipality || a.county || '';
-      const state = a.state || '';
-      const postcode = a.postcode || '';
-      const fullAddress =
-        uniqueParts([street, city, state, postcode]).join(', ') ||
-        data.display_name ||
-        'Current Location';
-
-      return { fullAddress, street, city, state, postcode };
+      // Build a short address label
+      const parts: string[] = [];
+      if (a.road) parts.push(a.road);
+      if (a.suburb) parts.push(a.suburb);
+      if (a.city || a.town || a.village) parts.push(a.city || a.town || a.village);
+      return parts.slice(0, 2).join(', ') || data.display_name?.split(',').slice(0, 2).join(',') || 'Current Location';
     }
-    return { fullAddress: 'Current Location', street: '', city: '', state: '', postcode: '' };
+    return 'Current Location';
   } catch {
-    return { fullAddress: 'Current Location', street: '', city: '', state: '', postcode: '' };
+    return 'Current Location';
   }
-}
-
-/**
- * Reverse geocode coordinates to a human-readable address.
- */
-export async function reverseGeocode(coords: LocationCoords): Promise<string> {
-  const result = await reverseGeocodeDetails(coords);
-  return result.fullAddress;
 }
 
 /**

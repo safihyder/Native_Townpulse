@@ -318,19 +318,12 @@ export function RestaurantOrdersTab({ activeOrders, setActiveOrders, apiFetch }:
                   ) : null}
                 </View>
                 <View style={{ alignItems: 'flex-end' }}>
-                  {typeof it.pricing?.vendorPrice === 'number' ? (
-                    <>
-                      <Text style={styles.orderItemPrice}>
-                        ₹{it.pricing.vendorPrice * (it.quantity || 1)}
-                      </Text>
-                      {typeof it.itemTotal === 'number' &&
-                      it.itemTotal !== it.pricing.vendorPrice * (it.quantity || 1) ? (
-                        <Text style={styles.customerSubPrice}>Cust ₹{it.itemTotal}</Text>
-                      ) : null}
-                    </>
-                  ) : (
-                    <Text style={styles.orderItemPrice}>₹{it.itemTotal}</Text>
-                  )}
+                  <Text style={styles.orderItemPrice}>
+                    ₹
+                    {typeof it.pricing?.vendorPrice === 'number'
+                      ? it.pricing.vendorPrice * (it.quantity || 1)
+                      : it.itemTotal}
+                  </Text>
                 </View>
               </View>
             </View>
@@ -373,35 +366,22 @@ export function RestaurantOrdersTab({ activeOrders, setActiveOrders, apiFetch }:
           </View>
           {(() => {
             const hasVendorTotal = typeof order.pricing?.vendorItemsTotal === 'number';
-            const payout = hasVendorTotal
-              ? order.pricing.vendorItemsTotal + (order.pricing?.packagingFeeTotal || 0)
-              : (order.pricing?.grandTotal ?? 0);
+            const baseItems = hasVendorTotal
+              ? order.pricing.vendorItemsTotal
+              : (order.pricing?.itemsTotal ?? 0);
+            const payout = baseItems + (order.pricing?.packagingFeeTotal ?? order.pricing?.packagingFee ?? 0);
             return (
               <View style={styles.totalPill}>
-                <Text style={styles.totalPillLabel}>
-                  {hasVendorTotal ? 'YOUR PAYOUT' : 'TOTAL'}
-                </Text>
+                <Text style={styles.totalPillLabel}>YOUR PAYOUT</Text>
                 <Text style={styles.totalPillText}>₹{payout}</Text>
               </View>
             );
           })()}
         </View>
 
-        {(typeof order.pricing?.vendorItemsTotal === 'number' ||
-          (order.pricing?.packagingFeeTotal ?? 0) > 0 ||
-          (order.pricing?.taxTotal ?? 0) > 0) && (
+        {(order.pricing?.packagingFeeTotal ?? order.pricing?.packagingFee ?? 0) > 0 && (
           <Text style={styles.pricingBreakdownText}>
-            {[
-              typeof order.pricing?.grandTotal === 'number'
-                ? `Customer Paid: ₹${order.pricing.grandTotal}`
-                : null,
-              (order.pricing?.packagingFeeTotal ?? 0) > 0
-                ? `Packaging: ₹${order.pricing.packagingFeeTotal}`
-                : null,
-              (order.pricing?.taxTotal ?? 0) > 0 ? `Tax: ₹${order.pricing.taxTotal}` : null,
-            ]
-              .filter(Boolean)
-              .join(' · ')}
+            {`Includes Packaging: ₹${order.pricing?.packagingFeeTotal ?? order.pricing?.packagingFee}`}
           </Text>
         )}
 

@@ -203,9 +203,10 @@ export function RestaurantHistoryReviewsModal({
     const isDelivered = upperStatus === 'DELIVERED' || upperStatus === 'COMPLETED';
     const isCancelled = upperStatus === 'CANCELLED' || upperStatus === 'REJECTED';
     const hasVendorTotal = typeof item.pricing?.vendorItemsTotal === 'number';
-    const payout = hasVendorTotal
-      ? item.pricing.vendorItemsTotal + (item.pricing?.packagingFeeTotal || 0)
-      : (item.pricing?.grandTotal ?? 0);
+    const baseItems = hasVendorTotal
+      ? item.pricing.vendorItemsTotal
+      : (item.pricing?.itemsTotal ?? 0);
+    const payout = baseItems + (item.pricing?.packagingFeeTotal ?? item.pricing?.packagingFee ?? 0);
 
     return (
       <View style={styles.card}>
@@ -298,11 +299,6 @@ export function RestaurantHistoryReviewsModal({
 
         <View style={styles.orderFooter}>
           <View>
-            {hasVendorTotal && typeof item.pricing?.grandTotal === 'number' && (
-              <Text style={styles.customerPaid}>
-                Customer Paid: ₹{item.pricing.grandTotal.toFixed(0)}
-              </Text>
-            )}
             {!!item.payment?.mode && (
               <Text style={styles.paymentMeta}>
                 {item.payment.mode}
@@ -311,7 +307,7 @@ export function RestaurantHistoryReviewsModal({
             )}
           </View>
           <View style={styles.payoutPill}>
-            <Text style={styles.payoutLabel}>{hasVendorTotal ? 'YOUR PAYOUT' : 'TOTAL'}</Text>
+            <Text style={styles.payoutLabel}>YOUR PAYOUT</Text>
             <Text style={styles.payoutAmount}>₹{Number(payout || 0).toFixed(0)}</Text>
           </View>
         </View>

@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import {
   getMyAnalytics,
+  getMySettlements,
   getMyWallet,
   getWalletTransactions,
 } from '../../services/deliveryApi';
@@ -140,6 +141,7 @@ function TxRow({ tx }: { tx: any }) {
 export function DeliveryWalletTab({ idToken }: Props) {
   const [wallet, setWallet] = useState<any>(null);
   const [analytics, setAnalytics] = useState<any>(null);
+  const [settlements, setSettlements] = useState<any[]>([]);
   const [transactions, setTransactions] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -156,10 +158,11 @@ export function DeliveryWalletTab({ idToken }: Props) {
       setError(null);
 
       try {
-        const [walletRes, txRes, analyticsRes] = await Promise.allSettled([
+        const [walletRes, txRes, analyticsRes, settlementsRes] = await Promise.allSettled([
           getMyWallet(idToken),
           getWalletTransactions(idToken, 1),
           getMyAnalytics(idToken),
+          getMySettlements(idToken),
         ]);
 
         let anySuccess = false;
@@ -192,6 +195,10 @@ export function DeliveryWalletTab({ idToken }: Props) {
         if (analyticsRes.status === 'fulfilled' && analyticsRes.value?.analytics) {
           setAnalytics(analyticsRes.value.analytics);
           anySuccess = true;
+        }
+
+        if (settlementsRes.status === 'fulfilled' && Array.isArray(settlementsRes.value?.settlements)) {
+          setSettlements(settlementsRes.value.settlements);
         }
 
         if (!anySuccess) {
@@ -458,6 +465,51 @@ export function DeliveryWalletTab({ idToken }: Props) {
           </Text>
         </View>
       </View>
+
+      {/* Settlements & Payouts History */}
+      {settlements.length > 0 && (
+        <>
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitle}>Settlements & Payouts</Text>
+            <Text style={styles.sectionCount}>{settlements.length} cycles</Text>
+          </View>
+          <View style={styles.txList}>
+            {settlements.map((s: any, idx: number) => {
+              const isPaid = s.status === 'PAID';
+              const isFailed = s.status === 'FAILED';
+              const isCashCollection = s.settlementDirection === 'CASH_COLLECTION' || Number(s.cashCollectedAmount) > 0 || Number(s.metrics?.netPayout) < 0;
+              const methodLabel = s.paymentMethod === 'RAZORPAY' ? 'Razorpay Auto' : (s.paymentMethod || 'Manual');
+              const displayAmt = isCashCollection
+                ? Number(s.cashCollectedAmount || Math.abs(s.metrics?.netPayout || 0))
+                : Number(s.metrics?.netPayout || 0);
+              return (
+                <View
+                  key={s._id || s.settlementId || idx}
+                  style={[styles.txRow, idx === settlements.length - 1 && styles.txLastWrap]}
+                >
+                  <View style={styles.txBody}>
+                    <Text style={styles.txDesc} numberOfLines={1}>
+                      {s.settlementId} · {isCashCollection ? `COD Cash (${methodLabel})` : methodLabel}
+                    </Text>
+                    <Text style={styles.txMeta} numberOfLines={1}>
+                      {s.status}
+                      {s.transactionReference ? ` · Ref: ${s.transactionReference}` : ''}
+                      {Number(s.carryForwardAmount) > 0 ? ` · Carry-Fwd: ${formatCurrency(s.carryForwardAmount)}` : ''}
+                      {s.payoutAdjustmentMode === 'OVERRIDE' ? ' · Adjusted' : ''}
+                    </Text>
+                  </View>
+                  <View style={styles.txRight}>
+                    <Text style={[styles.txAmount, { color: isCashCollection ? theme.colors.brandPrimary : isPaid ? theme.colors.success : isFailed ? '#EF4444' : theme.colors.ink900 }]}>
+                      {isCashCollection ? `-${formatCurrency(displayAmt)}` : formatCurrency(displayAmt)}
+                    </Text>
+                    <Text style={styles.txSubAmount}>{isCashCollection ? 'Cash Collected' : s.status}</Text>
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+        </>
+      )}
 
       {/* Transaction Ledger */}
       <View style={styles.sectionHeader}>

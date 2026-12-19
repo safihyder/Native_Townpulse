@@ -246,7 +246,13 @@ export function RestaurantDashboardScreen({ currentStepLabel, onSignOut, session
 
     switch (activeTab) {
       case 'analytics':
-        return <RestaurantAnalyticsTab dashboard={dashboard} apiFetch={apiFetch} />;
+        return (
+          <RestaurantAnalyticsTab
+            dashboard={dashboard}
+            restaurantId={restaurant?.restaurantId || restaurant?._id}
+            apiFetch={apiFetch}
+          />
+        );
       case 'menu':
         return (
           <RestaurantMenuTab

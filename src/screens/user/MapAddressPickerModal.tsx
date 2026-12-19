@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -146,7 +146,7 @@ export function MapAddressPickerModal({
     }
   };
 
-  const mapHtml = `
+  const mapHtml = useMemo(() => `
     <!DOCTYPE html>
     <html>
     <head>
@@ -211,7 +211,8 @@ export function MapAddressPickerModal({
       </script>
     </body>
     </html>
-  `;
+  `, [initialLat, initialLng]);
+  const mapSource = useMemo(() => ({ html: mapHtml }), [mapHtml]);
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
@@ -309,7 +310,7 @@ export function MapAddressPickerModal({
             {loading && <ActivityIndicator size="large" color={theme.colors.brandPrimary} style={s.loader} />}
             <WebView
               ref={webviewRef}
-              source={{ html: mapHtml }}
+              source={mapSource}
               onLoadEnd={() => setLoading(false)}
               onMessage={event => {
                 try {

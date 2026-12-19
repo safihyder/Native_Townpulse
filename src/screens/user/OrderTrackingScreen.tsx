@@ -13,6 +13,7 @@ import {
   StyleSheet,
   Text,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import LeafletMap from '../../components/LeafletMap';
@@ -114,6 +115,7 @@ const getStepProgress = (status: string) => {
 
 export default function OrderTrackingScreen({ order: initialOrder, idToken, onBack }: Props) {
   const { showToast } = useToast();
+  const { width: screenWidth } = useWindowDimensions();
   const [order, setOrder] = useState(initialOrder);
   const [cancelling, setCancelling] = useState(false);
   const [isMapInteracting, setIsMapInteracting] = useState(false);
@@ -566,12 +568,17 @@ export default function OrderTrackingScreen({ order: initialOrder, idToken, onBa
 
           {/* OTP Box */}
           {order.delivery?.otpCode && isActive && (
-            <View style={st.otpCard}>
-              <View>
+            <View style={[st.otpCard, screenWidth < 390 && st.otpCardCompact]}>
+              <View style={st.otpCopy}>
                 <Text style={st.otpLabel}>DELIVERY OTP</Text>
-                <Text style={st.otpHint}>Share with partner at doorstep</Text>
+                <Text style={st.otpHint} numberOfLines={1}>Share with partner at doorstep</Text>
               </View>
-              <Text style={st.otpDigit}>{order.delivery.otpCode}</Text>
+              <Text
+                style={[st.otpDigit, screenWidth < 390 && st.otpDigitCompact]}
+                numberOfLines={1}
+              >
+                {order.delivery.otpCode}
+              </Text>
             </View>
           )}
 
@@ -922,9 +929,19 @@ const st = StyleSheet.create({
     borderRadius: 16,
     marginBottom: 18,
   },
+  otpCardCompact: { flexDirection: 'column', alignItems: 'stretch', gap: 8 },
+  otpCopy: { flex: 1, flexShrink: 1 },
   otpLabel: { fontSize: 11, fontWeight: '900', color: theme.colors.brandPrimary, letterSpacing: 0.6 },
   otpHint: { fontSize: 11.5, color: theme.colors.ink500, fontWeight: '600', marginTop: 2 },
-  otpDigit: { fontSize: 24, fontWeight: '900', color: theme.colors.ink900, letterSpacing: 4 },
+  otpDigit: {
+    fontSize: 24,
+    fontWeight: '900',
+    color: theme.colors.ink900,
+    letterSpacing: 4,
+    flexShrink: 0,
+    textAlign: 'right',
+  },
+  otpDigitCompact: { alignSelf: 'flex-end' },
 
   orderHeaderRow: {
     flexDirection: 'row',

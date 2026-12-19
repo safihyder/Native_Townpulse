@@ -20,8 +20,12 @@ import {
 import { useToast } from '../../context/ToastContext';
 import { launchImageLibrary } from 'react-native-image-picker';
 import ReactNativeBlobUtil from 'react-native-blob-util';
-import { pick } from '@react-native-documents/picker';
-import Share from 'react-native-share';
+import {
+  errorCodes,
+  isErrorWithCode,
+  pick,
+  saveDocuments,
+} from '@react-native-documents/picker';
 import * as xlsx from 'xlsx';
 
 import { appConfig } from '../../config/appConfig';
@@ -1299,23 +1303,29 @@ export function RestaurantMenuTab({ restaurant, myItems, setMyItems, apiFetch }:
         throw new Error(`Failed to download template (${status})`);
       }
 
-      await Share.open({
-        url: `file://${res.path()}`,
-        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        filename: 'townpulse_menu_template.xlsx',
-        title: 'Save Menu Template',
+      const [savedFile] = await saveDocuments({
+        sourceUris: [`file://${res.path()}`],
+        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        fileName: 'townpulse_menu_template.xlsx',
+      });
+      if (!savedFile || savedFile.error) {
+        throw new Error(savedFile?.error || 'Could not save the template.');
+      }
+
+      showToast({
+        type: 'success',
+        title: 'Template Saved',
+        body: 'The Excel template was saved to your selected location.',
       });
     } catch (err: any) {
-      if (
-        !err?.message?.toLowerCase().includes('cancel') &&
-        !err?.message?.includes('User did not share')
-      ) {
-        showToast({
-          type: 'error',
-          title: 'Template Error',
-          body: err.message || 'Could not download template.',
-        });
+      if (isErrorWithCode(err) && err.code === errorCodes.OPERATION_CANCELED) {
+        return;
       }
+      showToast({
+        type: 'error',
+        title: 'Template Error',
+        body: err instanceof Error ? err.message : 'Could not download template.',
+      });
     } finally {
       setDownloadingTemplate(false);
     }

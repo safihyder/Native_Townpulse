@@ -7,6 +7,7 @@ import App from './App';
 import { name as appName } from './app.json';
 import messaging from '@react-native-firebase/messaging';
 import notifee, { AndroidImportance, AndroidCategory } from '@notifee/react-native';
+import './src/services/deliveryBackgroundLocation';
 
 /**
  * FCM Background Message Handler

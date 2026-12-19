@@ -167,6 +167,7 @@ export default function CartScreen({
     if (minOrder > 0 && subtotal < minOrder) {
       setApplied(null);
       setPreviewPromoDiscount(null);
+      setPreviewGrandTotal(null);
       showToast({
         type: 'info',
         title: 'Promo Removed',
@@ -360,6 +361,7 @@ export default function CartScreen({
       );
       setApplied({ ...coupon, discountAmount });
       setPreviewPromoDiscount(null);
+      setPreviewGrandTotal(null);
       setPromoInput('');
       showToast({
         type: 'success',
@@ -380,6 +382,7 @@ export default function CartScreen({
   const handleRemoveCoupon = () => {
     setApplied(null);
     setPreviewPromoDiscount(null);
+    setPreviewGrandTotal(null);
     setPromoInput('');
   };
 

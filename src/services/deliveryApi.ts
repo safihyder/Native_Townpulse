@@ -66,6 +66,10 @@ export async function updateDeliverySettings(
       accountNumber: string;
       ifsc: string;
     };
+    address?: {
+      state?: string;
+      zipCode?: string;
+    };
   },
 ) {
   return authFetch('/api/auth/update-user', idToken, {
@@ -195,6 +199,10 @@ export async function getMyWallet(idToken: string) {
 
 export async function getWalletTransactions(idToken: string, page = 1, limit = 20) {
   return authFetch(`/api/delivery-partner/wallet/transactions?page=${page}&limit=${limit}`, idToken);
+}
+
+export async function getMySettlements(idToken: string) {
+  return authFetch('/api/payments/settlements/my', idToken);
 }
 
 // ─── Analytics ────────────────────────────────────────────────────────────────

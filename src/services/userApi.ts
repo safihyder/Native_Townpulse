@@ -43,6 +43,10 @@ async function del(path: string, token: string) {
   return json;
 }
 
+/** GET /api/delivery-areas/check — Resolve whether coordinates are serviceable */
+export const checkDeliveryArea = (lat: number, lng: number) =>
+  get(`/api/delivery-areas/check?lat=${encodeURIComponent(String(lat))}&lng=${encodeURIComponent(String(lng))}`);
+
 /** GET /api/banners?activeOnly=true — Active home banners (optionally scoped by location) */
 export const getHomeBanners = async (params?: {
   lat?: number;

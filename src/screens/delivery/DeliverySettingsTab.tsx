@@ -94,6 +94,8 @@ export function DeliverySettingsTab({
   const [accountName, setAccountName] = useState('');
   const [accountNumber, setAccountNumber] = useState('');
   const [ifsc, setIfsc] = useState('');
+  const [payoutState, setPayoutState] = useState('');
+  const [payoutPincode, setPayoutPincode] = useState('');
 
   const loadSettings = useCallback(
     async (showLoader = true) => {
@@ -244,12 +246,22 @@ export function DeliverySettingsTab({
 
     setSavingPayout(true);
     try {
+      const trimmedState = payoutState.trim();
+      const trimmedPincode = payoutPincode.trim();
       await updateDeliverySettings(idToken, {
         bankDetails: {
           accountName: accountName.trim(),
           accountNumber: normalizedAccount,
           ifsc: normalizedIfsc,
         },
+        ...(trimmedState || trimmedPincode
+          ? {
+              address: {
+                ...(trimmedState ? { state: trimmedState } : {}),
+                ...(trimmedPincode ? { zipCode: trimmedPincode } : {}),
+              },
+            }
+          : {}),
       });
       await loadSettings(false);
       setAccountNumber('');
@@ -551,6 +563,27 @@ export function DeliverySettingsTab({
                   placeholderTextColor={theme.colors.ink400}
                   autoCapitalize="characters"
                   maxLength={11}
+                  editable={!savingPayout}
+                />
+                <Text style={styles.fieldLabel}>State (optional)</Text>
+                <TextInput
+                  style={styles.input}
+                  value={payoutState}
+                  onChangeText={setPayoutState}
+                  placeholder="e.g. Delhi, Maharashtra"
+                  placeholderTextColor={theme.colors.ink400}
+                  autoCapitalize="words"
+                  editable={!savingPayout}
+                />
+                <Text style={styles.fieldLabel}>Pincode (optional)</Text>
+                <TextInput
+                  style={styles.input}
+                  value={payoutPincode}
+                  onChangeText={value => setPayoutPincode(value.replace(/[^0-9]/g, ''))}
+                  placeholder="6-digit pincode"
+                  placeholderTextColor={theme.colors.ink400}
+                  keyboardType="number-pad"
+                  maxLength={6}
                   editable={!savingPayout}
                 />
                 <Text style={styles.fieldHint}>

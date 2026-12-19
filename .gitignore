@@ -81,6 +81,11 @@ ios/GoogleService-Info.plist
 
 
 docs/
+!docs/
+docs/*
+!docs/IOS_DELIVERY_BACKGROUND_LOCATION.md
+!docs/delivery-areas.md
+!docs/banners.md
 test/
 scripts/
 c

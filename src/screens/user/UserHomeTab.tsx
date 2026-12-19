@@ -14,7 +14,7 @@ import {
   View,
 } from 'react-native';
 import LinearGradient from 'react-native-linear-gradient';
-import { getCoupons, getHomeBanners, getRestaurants, searchItems } from '../../services/userApi';
+import { checkDeliveryArea, getCoupons, getHomeBanners, getRestaurants, searchItems } from '../../services/userApi';
 import { appConfig } from '../../config/appConfig';
 import { useRestaurantSocket } from '../../hooks/useRestaurantSocket';
 import { warmCache } from '../../services/searchCache';
@@ -66,6 +66,7 @@ type Props = {
 };
 
 type SeeAllMode = null | 'restaurants' | 'items';
+type AvailabilityState = 'checking' | 'available' | 'outside' | 'location_required' | 'error';
 
 export function UserHomeTab({
   idToken,
@@ -82,6 +83,7 @@ export function UserHomeTab({
   const [coupons, setCoupons] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [availability, setAvailability] = useState<AvailabilityState>('checking');
 
   const [searchVisible, setSearchVisible] = useState(false);
   const [locationSelectorVisible, setLocationSelectorVisible] = useState(false);
@@ -97,6 +99,8 @@ export function UserHomeTab({
 
   const { statusMap, onRestaurantUpdate } = useRestaurantSocket();
   const bannerRef = useRef<FlatList>(null);
+  const loadRequestIdRef = useRef(0);
+  const bannerLocationKeyRef = useRef<string | null>(null);
 
   const fetchActiveOrder = useCallback(async () => {
     try {
@@ -151,12 +155,47 @@ export function UserHomeTab({
   }, [isHydrated, cart.deliveryAddress, setDeliveryAddress]);
 
   const loadData = useCallback(async () => {
+    if (!isHydrated) return;
+
+    const requestId = ++loadRequestIdRef.current;
     try {
       const lat = cart.deliveryAddress?.coordinates?.lat ?? cart.deliveryAddress?.lat;
       const lng = cart.deliveryAddress?.coordinates?.lng ?? cart.deliveryAddress?.lng;
       const city = cart.deliveryAddress?.city;
 
       const hasCoords = lat != null && lng != null;
+      const locationKey = hasCoords
+        ? `coords:${lat},${lng}`
+        : `no-coordinates:${city || ''}`;
+      if (bannerLocationKeyRef.current !== locationKey) {
+        bannerLocationKeyRef.current = locationKey;
+        setBanners([]);
+        setRestaurants([]);
+        setPopularItems([]);
+        setCoupons([]);
+        setActiveBannerIdx(0);
+        setAvailability('checking');
+        setLoading(true);
+      }
+
+      if (!hasCoords) {
+        setAvailability('location_required');
+        setLoading(false);
+        return;
+      }
+
+      const areaRes = await checkDeliveryArea(Number(lat), Number(lng));
+      if (requestId !== loadRequestIdRef.current) return;
+      if (!areaRes?.success || !areaRes?.data?._id) {
+        setBanners([]);
+        setRestaurants([]);
+        setPopularItems([]);
+        setCoupons([]);
+        setAvailability('outside');
+        setLoading(false);
+        return;
+      }
+
       const restParams: any = { limit: 50, ...(hasCoords ? { lat, lng } : {}) };
       const bannerParams: { lat?: number; lng?: number; city?: string } = {
         ...(hasCoords ? { lat, lng } : {}),
@@ -178,18 +217,29 @@ export function UserHomeTab({
         getCoupons(idToken).catch(() => ({ coupons: [] })),
       ]);
 
+      if (requestId !== loadRequestIdRef.current) return;
+
       const loadedBanners = (bannerRes as any)?.banners || (bannerRes as any)?.data;
       setBanners(Array.isArray(loadedBanners) ? loadedBanners : []);
       setRestaurants(restRes?.restaurants ?? []);
       setPopularItems(itemRes?.items ?? (itemRes as any)?.data ?? []);
       setCoupons(couponRes?.coupons ?? (couponRes as any)?.data ?? []);
+      setAvailability('available');
     } catch {
-      /* silent */
+      if (requestId === loadRequestIdRef.current) {
+        setBanners([]);
+        setRestaurants([]);
+        setPopularItems([]);
+        setCoupons([]);
+        setAvailability('error');
+      }
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (requestId === loadRequestIdRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }, [idToken, cart.deliveryAddress]);
+  }, [idToken, cart.deliveryAddress, isHydrated]);
 
   useEffect(() => {
     onRestaurantUpdate.current = () => {
@@ -450,20 +500,65 @@ export function UserHomeTab({
           />
         }
       >
-        {/* ── Search Bar ────────────────────────────────────────────── */}
-        <View style={s.searchContainer}>
-          <TouchableOpacity style={s.searchBox} onPress={() => setSearchVisible(true)} activeOpacity={0.85}>
-            <SearchIcon size={18} color={THEME.red} />
-            <Text style={s.searchPlaceholder}>Search dishes, restaurants...</Text>
-          </TouchableOpacity>
-        </View>
-
-        {loading ? (
+        {availability === 'checking' || loading ? (
           <View style={s.loadingBox}>
             <ActivityIndicator color={THEME.red} size="large" />
           </View>
+        ) : availability === 'outside' ? (
+          <View style={s.availabilityState}>
+            <Text style={s.availabilityIcon}>📍</Text>
+            <Text style={s.availabilityTitle}>We’re not delivering in your area</Text>
+            <Text style={s.availabilityMessage}>
+              We haven’t reached this location yet. Try another delivery address to see what’s available.
+            </Text>
+            <TouchableOpacity
+              style={s.availabilityButton}
+              onPress={() => setLocationSelectorVisible(true)}
+              activeOpacity={0.85}
+            >
+              <Text style={s.availabilityButtonText}>Change delivery location</Text>
+            </TouchableOpacity>
+          </View>
+        ) : availability === 'location_required' ? (
+          <View style={s.availabilityState}>
+            <Text style={s.availabilityIcon}>📍</Text>
+            <Text style={s.availabilityTitle}>Choose a delivery location</Text>
+            <Text style={s.availabilityMessage}>
+              Select an address so we can check whether delivery is available there.
+            </Text>
+            <TouchableOpacity
+              style={s.availabilityButton}
+              onPress={() => setLocationSelectorVisible(true)}
+              activeOpacity={0.85}
+            >
+              <Text style={s.availabilityButtonText}>Select delivery location</Text>
+            </TouchableOpacity>
+          </View>
+        ) : availability === 'error' ? (
+          <View style={s.availabilityState}>
+            <Text style={s.availabilityIcon}>!</Text>
+            <Text style={s.availabilityTitle}>Couldn’t check this location</Text>
+            <Text style={s.availabilityMessage}>
+              Please check your connection and try again.
+            </Text>
+            <TouchableOpacity
+              style={s.availabilityButton}
+              onPress={() => loadData()}
+              activeOpacity={0.85}
+            >
+              <Text style={s.availabilityButtonText}>Try again</Text>
+            </TouchableOpacity>
+          </View>
         ) : (
           <>
+            {/* ── Search Bar ────────────────────────────────────────────── */}
+            <View style={s.searchContainer}>
+              <TouchableOpacity style={s.searchBox} onPress={() => setSearchVisible(true)} activeOpacity={0.85}>
+                <SearchIcon size={18} color={THEME.red} />
+                <Text style={s.searchPlaceholder}>Search dishes, restaurants...</Text>
+              </TouchableOpacity>
+            </View>
+
             {/* ── Interactive Banner Carousel ──────────────────────── */}
             {banners.length > 0 && (
               <View style={s.bannerSection}>
@@ -810,6 +905,40 @@ const s = StyleSheet.create({
   scroll: { flex: 1 },
   scrollContent: { paddingBottom: 110 },
   loadingBox: { paddingVertical: 80, alignItems: 'center' },
+  availabilityState: {
+    flex: 1,
+    minHeight: 420,
+    paddingHorizontal: 32,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  availabilityIcon: {
+    fontSize: 44,
+    color: THEME.red,
+    fontWeight: '900',
+    marginBottom: 16,
+  },
+  availabilityTitle: {
+    color: THEME.ink,
+    fontSize: 21,
+    fontWeight: '900',
+    textAlign: 'center',
+    marginBottom: 8,
+  },
+  availabilityMessage: {
+    color: THEME.inkMuted,
+    fontSize: 14,
+    lineHeight: 21,
+    textAlign: 'center',
+    marginBottom: 22,
+  },
+  availabilityButton: {
+    backgroundColor: THEME.red,
+    paddingHorizontal: 20,
+    paddingVertical: 13,
+    borderRadius: 12,
+  },
+  availabilityButtonText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
 
   // Search
   searchContainer: { paddingHorizontal: 20, paddingTop: 14, paddingBottom: 10 },

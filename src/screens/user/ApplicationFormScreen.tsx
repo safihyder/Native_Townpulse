@@ -7,6 +7,7 @@ import {
   ActivityIndicator,
   BackHandler,
   Image,
+  Platform,
   ScrollView,
   StatusBar,
   StyleSheet,
@@ -15,16 +16,13 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { errorCodes, isErrorWithCode, pick, types } from '@react-native-documents/picker';
 import { launchImageLibrary } from 'react-native-image-picker';
 import ReactNativeBlobUtil from 'react-native-blob-util';
 import { appConfig } from '../../config/appConfig';
 import { useToast } from '../../context/ToastContext';
 import { PressableScale } from '../../components/PressableScale';
-import {
-  getCurrentPosition,
-  requestLocationPermission,
-  reverseGeocodeDetails,
-} from '../../services/locationService';
+import { getCurrentPosition, requestLocationPermission } from '../../services/locationService';
 import { MapAddressPickerModal } from './MapAddressPickerModal';
 import { ChevronLeftIcon } from '../../components/SvgIcons';
 import { theme } from '../../theme/tokens';
@@ -177,37 +175,74 @@ export default function ApplicationFormScreen({ idToken, onBack }: Props) {
   };
 
   const pickImage = async (): Promise<PickedFile | null> => {
-    try {
-      const result = await launchImageLibrary({
-        mediaType: 'photo',
-        quality: 0.7,
-        maxWidth: 1200,
-        maxHeight: 1200,
-      });
-      if (result.didCancel || !result.assets?.length) return null;
-      const asset = result.assets[0];
-      if (!asset.uri) return null;
-      return {
-        uri: asset.uri,
-        fileName: asset.fileName || `img_${Date.now()}.jpg`,
-        type: asset.type || 'image/jpeg',
-      };
-    } catch {
-      return null;
+    if (Platform.OS === 'android') {
+      try {
+        const [asset] = await pick({ type: [types.images] });
+        if (!asset) return null;
+        const mimeType = asset.type || asset.nativeType;
+        if (!mimeType?.startsWith('image/')) {
+          throw new Error('Please select an image file.');
+        }
+        return {
+          uri: asset.uri,
+          fileName: asset.name || `img_${Date.now()}.jpg`,
+          type: mimeType,
+        };
+      } catch (error) {
+        if (isErrorWithCode(error) && error.code === errorCodes.OPERATION_CANCELED) {
+          return null;
+        }
+        throw error;
+      }
     }
+
+    const result = await launchImageLibrary({
+      mediaType: 'photo',
+      quality: 0.7,
+      maxWidth: 1200,
+      maxHeight: 1200,
+    });
+    if (result.errorCode) {
+      throw new Error(result.errorMessage || 'Could not open the photo library.');
+    }
+    if (result.didCancel || !result.assets?.length) return null;
+    const asset = result.assets[0];
+    if (!asset.uri) return null;
+    return {
+      uri: asset.uri,
+      fileName: asset.fileName || `img_${Date.now()}.jpg`,
+      type: asset.type || 'image/jpeg',
+    };
   };
 
   const handlePickPhoto = async (setter: (f: PickedFile | null) => void) => {
-    const file = await pickImage();
-    if (file) setter(file);
+    try {
+      const file = await pickImage();
+      if (file) setter(file);
+    } catch (error) {
+      showToast({
+        type: 'error',
+        title: 'Photo Selection Failed',
+        body: error instanceof Error ? error.message : 'Could not select the photo.',
+      });
+    }
   };
 
   const applyReverseGeocode = async (lat: number, lng: number) => {
-    const address = await reverseGeocodeDetails({ latitude: lat, longitude: lng });
-    if (address.street && !rStreet) setRStreet(address.street);
-    if (address.city && !rCity) setRCity(address.city);
-    if (address.state && !rState) setRState(address.state);
-    if (address.postcode && !rZip) setRZip(address.postcode.replace(/\D/g, '').slice(0, 6));
+    try {
+      const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1&accept-language=en`;
+      const res = await fetch(url, { headers: { 'User-Agent': 'TownPulseApp/1.0' } });
+      const data = await res.json();
+      if (data?.address) {
+        const a = data.address;
+        const streetVal = [a.road, a.suburb, a.neighbourhood].filter(Boolean).join(', ');
+        if (streetVal && !rStreet) setRStreet(streetVal);
+        const cityVal = a.city || a.town || a.village || a.county || '';
+        if (cityVal && !rCity) setRCity(cityVal);
+        if (a.state && !rState) setRState(a.state);
+        if (a.postcode && !rZip) setRZip(a.postcode.replace(/\D/g, '').slice(0, 6));
+      }
+    } catch {}
   };
 
   const fetchMyLocation = async (silent = false) => {

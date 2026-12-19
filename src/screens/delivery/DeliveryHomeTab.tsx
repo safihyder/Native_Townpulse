@@ -49,6 +49,10 @@ import {
   watchCurrentPosition,
 } from '../../services/locationService';
 import { getFcmToken } from '../../services/notificationService';
+import {
+  startDeliveryLocationService,
+  stopDeliveryLocationService,
+} from '../../services/deliveryBackgroundLocation';
 import { theme } from '../../theme/tokens';
 
 type Mode = 'OFFLINE' | 'ONLINE_AVAILABLE' | 'ONLINE_BUSY' | 'PAUSED';
@@ -136,6 +140,27 @@ export function DeliveryHomeTab({
     baseEarnings?: number;
     surgeBonus?: number;
   } | null>(null);
+
+  const isTrackingActive = mode !== 'OFFLINE';
+
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !isTrackingActive) return;
+
+    startDeliveryLocationService(idToken).catch(error => {
+      console.error('[DeliveryBackground] Could not start location service:', error);
+      showToast({
+        type: 'warning',
+        title: 'Background tracking unavailable',
+        body: 'Keep TownPulse open while online so nearby delivery requests can reach you.',
+      });
+    });
+
+    return () => {
+      stopDeliveryLocationService().catch(error => {
+        console.error('[DeliveryBackground] Could not stop location service:', error);
+      });
+    };
+  }, [idToken, isTrackingActive, showToast]);
 
   // Pulse animation for online indicator
   useEffect(() => {

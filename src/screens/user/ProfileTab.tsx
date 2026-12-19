@@ -16,7 +16,11 @@ import {
   View,
 } from 'react-native';
 import { appConfig } from '../../config/appConfig';
-import type { SyncedTownPulseSession } from '../../services/backendAuth';
+import {
+  updateTownPulseUserEmail,
+  type SyncedTownPulseSession,
+} from '../../services/backendAuth';
+import { getFreshFirebaseIdToken } from '../../services/firebaseAuth';
 import { LocationSelectorModal } from './LocationSelectorModal';
 import {
   BadgeCheckIcon,
@@ -29,6 +33,8 @@ import { useToast } from '../../context/ToastContext';
 import { PressableScale } from '../../components/PressableScale';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { theme } from '../../theme/tokens';
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 type Props = {
   session: SyncedTownPulseSession;
@@ -95,33 +101,67 @@ export default function ProfileTab({
       return;
     }
 
+    const nextEmail = email.trim().toLowerCase();
+    const currentEmail = (session.user.email || '').trim().toLowerCase();
+    const emailChanged = nextEmail !== currentEmail;
+    if (emailChanged && !EMAIL_REGEX.test(nextEmail)) {
+      showToast({ type: 'error', title: 'Invalid Email', body: 'Enter a valid email address.' });
+      return;
+    }
+
     try {
       setSaving(true);
-      const res = await fetch(`${appConfig.apiBaseUrl}/api/auth/update-user`, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${session.idToken}`,
-        },
-        body: JSON.stringify({
+      if (emailChanged) {
+        const idToken = await getFreshFirebaseIdToken();
+        const updatedUser = await updateTownPulseUserEmail({
+          idToken,
+          email: nextEmail,
           name: name.trim(),
-          email: email.trim(),
-          address: { street, city, state: stateStr, zipCode },
-        }),
-      });
+          phone: session.user.phone,
+        });
+        if (
+          !updatedUser.success ||
+          updatedUser.email?.trim().toLowerCase() !== nextEmail
+        ) {
+          throw new Error('The server did not confirm the email update.');
+        }
 
-      const json = await res.json();
-      if (!res.ok || !json.success) throw new Error(json.message || 'Failed to update profile');
+        onSessionUpdate({
+          ...session,
+          user: {
+            ...session.user,
+            name: updatedUser.name,
+            email: updatedUser.email,
+          },
+        });
+      } else {
+        const res = await fetch(`${appConfig.apiBaseUrl}/api/auth/update-user`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${session.idToken}`,
+          },
+          body: JSON.stringify({
+            name: name.trim(),
+            address: { street, city, state: stateStr, zipCode },
+          }),
+        });
 
-      onSessionUpdate({
-        ...session,
-        user: {
-          ...session.user,
-          name: json.user.name,
-          email: json.user.email,
-          address: json.user.address,
-        },
-      });
+        const json = await res.json();
+        if (!res.ok || !json.success) {
+          throw new Error(json.message || 'Failed to update profile');
+        }
+
+        onSessionUpdate({
+          ...session,
+          user: {
+            ...session.user,
+            name: json.user.name,
+            email: session.user.email,
+            address: json.user.address,
+          },
+        });
+      }
 
       showToast({ type: 'success', title: 'Profile Updated', body: 'Your account details have been saved.' });
       setIsEditing(false);
