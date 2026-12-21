@@ -26,17 +26,26 @@ import {
   ChevronDownIcon,
   ChevronLeftIcon,
   LocationPinIcon,
-  ProfileIcon,
-  SearchIcon,
   StarIcon,
 } from '../../components/SvgIcons';
 import { useCart } from '../../context/CartContext';
+import { useToast } from '../../context/ToastContext';
 import { LocationSelectorModal } from './LocationSelectorModal';
 import { resolveItemPricing } from '../../utils/itemPricing';
+import {
+  CategoryFolderCard,
+  CategoryFolderGrid,
+  type CategoryFolder,
+} from './components/CategoryFolderGrid';
+import { CategoryFolderModal } from './components/CategoryFolderModal';
+import { DiamondRestaurantCarousel } from './components/DiamondRestaurantCarousel';
+import { NearbyRestaurantsMapModal } from './components/NearbyRestaurantsMapModal';
+import { PopularItemsGrid } from './components/PopularItemsGrid';
 
 const { width: SCREEN_W } = Dimensions.get('window');
 const BANNER_W = SCREEN_W - 40;
 const GRID_CARD_W = (SCREEN_W - 40 - 12) / 2;
+const ITEM_CARD_W = Math.min(176, Math.max(148, (SCREEN_W - 40) * 0.56));
 
 // Light Red & Light Black Theme Palette (matching new TownPulse logo)
 const THEME = {
@@ -58,6 +67,7 @@ type Props = {
   idToken: string;
   userName: string;
   cartItemCount?: number;
+  onScrollDirection?: (dir: 'up' | 'down') => void;
   onOpenRestaurant: (id: string, itemId?: string) => void;
   onOpenCart?: () => void;
   onOpenProfile?: () => void;
@@ -65,18 +75,19 @@ type Props = {
   onOpenTracking?: (order: any) => void;
 };
 
-type SeeAllMode = null | 'restaurants' | 'items';
+type SeeAllMode = null | 'restaurants' | 'items' | 'categories';
 type AvailabilityState = 'checking' | 'available' | 'outside' | 'location_required' | 'error';
 
 export function UserHomeTab({
   idToken,
   cartItemCount = 0,
+  onScrollDirection,
   onOpenRestaurant,
   onOpenCart,
-  onOpenProfile,
   onOpenTracking,
 }: Props) {
-  const { setDeliveryAddress, cart, isHydrated } = useCart();
+  const { setDeliveryAddress, cart, isHydrated, addItem } = useCart();
+  const { showToast } = useToast();
   const [banners, setBanners] = useState<any[]>([]);
   const [restaurants, setRestaurants] = useState<any[]>([]);
   const [popularItems, setPopularItems] = useState<any[]>([]);
@@ -91,6 +102,8 @@ export function UserHomeTab({
   const [activeBannerIdx, setActiveBannerIdx] = useState(0);
   const [activeOrder, setActiveOrder] = useState<any>(null);
   const [activeFilter, setActiveFilter] = useState('All');
+  const [selectedFolder, setSelectedFolder] = useState<CategoryFolder | null>(null);
+  const [mapModalVisible, setMapModalVisible] = useState(false);
 
   // See All modal state
   const [seeAllMode, setSeeAllMode] = useState<SeeAllMode>(null);
@@ -99,6 +112,8 @@ export function UserHomeTab({
 
   const { statusMap, onRestaurantUpdate } = useRestaurantSocket();
   const bannerRef = useRef<FlatList>(null);
+  const scrollViewRef = useRef<ScrollView>(null);
+  const lastScrollYRef = useRef(0);
   const loadRequestIdRef = useRef(0);
   const bannerLocationKeyRef = useRef<string | null>(null);
 
@@ -203,7 +218,7 @@ export function UserHomeTab({
       };
       const itemParams: any = {
         sortBy: 'popular',
-        limit: 20,
+        limit: 60,
         isAvailable: true,
         ...(hasCoords ? { lat, lng } : {}),
       };
@@ -302,6 +317,59 @@ export function UserHomeTab({
     return popularItems.filter(it => it.isVeg === true);
   }, [popularItems, vegOnlyItems]);
 
+  const topRatedRestaurants = useMemo(() => {
+    const rated = restaurants.filter(r => Number(r.rating || 0) > 0);
+    const source = rated.length > 0 ? rated : restaurants;
+    return [...source].sort((a, b) => Number(b.rating || 0) - Number(a.rating || 0));
+  }, [restaurants]);
+
+  const categoryFolders = useMemo<CategoryFolder[]>(() => {
+    const groups = new Map<string, any[]>();
+    for (const item of popularItems) {
+      const rawCat = typeof item.category === 'string' ? item.category.trim() : '';
+      const catName = rawCat || 'Popular';
+      const existing = groups.get(catName);
+      if (existing) {
+        existing.push(item);
+      } else {
+        groups.set(catName, [item]);
+      }
+    }
+    return Array.from(groups.entries())
+      .map(([name, items]) => ({
+        name,
+        items,
+        thumbnails: items
+          .map(it => it.images?.[0] || it.image)
+          .filter((url): url is string => typeof url === 'string' && url.length > 0)
+          .slice(0, 4),
+      }))
+      .sort((a, b) => b.items.length - a.items.length);
+  }, [popularItems]);
+
+  const handleQuickAdd = useCallback(
+    (item: any) => {
+      const rId = item.restaurant?.restaurantId || item.restaurant?._id || item.restaurantId;
+      const rName = item.restaurant?.name || item.restaurantName || 'Restaurant';
+      if (!rId) return;
+      const { displayPrice } = resolveItemPricing(item);
+      addItem(rId, rName, {
+        itemId: item._id,
+        name: item.name,
+        price: displayPrice,
+        isVeg: Boolean(item.isVeg),
+        category: item.category,
+        image: item.images?.[0] || item.image,
+      });
+      showToast({
+        type: 'success',
+        title: 'Added to cart',
+        body: `${item.name} added from ${rName}`,
+      });
+    },
+    [addItem, showToast],
+  );
+
   const handleBannerPress = (item: any) => {
     if (item.linkType === 'RESTAURANT' && item.linkId) {
       onOpenRestaurant(item.linkId);
@@ -322,11 +390,11 @@ export function UserHomeTab({
     return (
       <TouchableOpacity
         key={`rest-${rId}-${idx}`}
-        style={[s.gridCard, fullWidth && { width: '100%' }]}
+        style={[s.gridCard, fullWidth && s.restaurantFeatureCard]}
         onPress={() => onOpenRestaurant(rId)}
         activeOpacity={0.88}
       >
-        <View style={s.gridImageWrap}>
+        <View style={[s.gridImageWrap, fullWidth && s.restaurantFeatureImageWrap]}>
           {restaurantImg ? (
             <Image source={{ uri: restaurantImg }} style={s.gridImage} resizeMode="cover" />
           ) : (
@@ -355,11 +423,18 @@ export function UserHomeTab({
           )}
         </View>
 
-        <View style={s.gridCardBody}>
-          <Text style={[s.gridCardTitle, !isOpen && { color: THEME.inkMuted }]} numberOfLines={1}>
+        <View style={[s.gridCardBody, fullWidth && s.restaurantFeatureBody]}>
+          <Text
+            style={[
+              s.gridCardTitle,
+              fullWidth && s.restaurantFeatureTitle,
+              !isOpen && { color: THEME.inkMuted },
+            ]}
+            numberOfLines={1}
+          >
             {r.name}
           </Text>
-          <Text style={s.gridCardSub} numberOfLines={1}>
+          <Text style={[s.gridCardSub, fullWidth && s.restaurantFeatureSub]} numberOfLines={1}>
             {(r.cuisine ?? []).slice(0, 2).join(' · ') || 'Restaurant'}
           </Text>
           <View style={s.gridCardFooter}>
@@ -377,7 +452,7 @@ export function UserHomeTab({
     );
   };
 
-  const renderItemGridCard = (it: any, idx: number) => {
+  const renderItemGridCard = (it: any, idx: number, compact = false) => {
     const imgUrl = it.images?.[0] || it.image;
     const rId = it.restaurant?.restaurantId || it.restaurant?._id || it.restaurantId;
     const rName = it.restaurant?.name || it.restaurantName || 'Restaurant';
@@ -386,16 +461,16 @@ export function UserHomeTab({
     return (
       <TouchableOpacity
         key={`item-${it._id || idx}`}
-        style={s.gridCard}
+        style={[s.gridCard, compact && s.compactItemCard]}
         onPress={() => rId && onOpenRestaurant(rId, it._id)}
         activeOpacity={0.88}
       >
-        <View style={s.gridImageWrap}>
+        <View style={[s.gridImageWrap, compact && s.compactItemImageWrap]}>
           {imgUrl ? (
             <Image source={{ uri: imgUrl }} style={s.gridImage} resizeMode="cover" />
           ) : (
             <LinearGradient colors={[THEME.redSoft, '#FFE4E6']} style={s.gridImageFallback}>
-              <Text style={{ fontSize: 30 }}>🍽️</Text>
+              <Text style={{ fontSize: compact ? 24 : 30 }}>🍽️</Text>
             </LinearGradient>
           )}
           <View style={s.vegBadge}>
@@ -416,14 +491,14 @@ export function UserHomeTab({
           </View>
         </View>
 
-        <View style={s.gridCardBody}>
-          <Text style={s.gridCardTitle} numberOfLines={1}>
+        <View style={[s.gridCardBody, compact && s.compactItemBody]}>
+          <Text style={[s.gridCardTitle, compact && s.compactItemTitle]} numberOfLines={1}>
             {it.name}
           </Text>
-          <Text style={s.gridCardSub} numberOfLines={1}>
+          <Text style={[s.gridCardSub, compact && s.compactItemSub]} numberOfLines={1}>
             {rName}
           </Text>
-          <View style={s.gridCardFooter}>
+          <View style={[s.gridCardFooter, compact && s.compactItemFooter]}>
             <Text style={s.gridMetaText} numberOfLines={1}>
               {it.category || 'Popular'}
             </Text>
@@ -479,16 +554,28 @@ export function UserHomeTab({
               </View>
             ) : null}
           </TouchableOpacity>
-          <TouchableOpacity style={s.iconBtn} onPress={onOpenProfile} activeOpacity={0.75}>
-            <ProfileIcon size={20} color={THEME.dark} />
-          </TouchableOpacity>
         </View>
       </View>
 
       <ScrollView
+        ref={scrollViewRef}
         style={s.scroll}
         contentContainerStyle={s.scrollContent}
         showsVerticalScrollIndicator={false}
+        scrollEventThrottle={16}
+        onScroll={e => {
+          if (!onScrollDirection) return;
+          const y = e.nativeEvent.contentOffset.y;
+          const delta = y - lastScrollYRef.current;
+          if (y <= 16) {
+            onScrollDirection('up');
+          } else if (delta > 14) {
+            onScrollDirection('down');
+          } else if (delta < -14) {
+            onScrollDirection('up');
+          }
+          lastScrollYRef.current = y;
+        }}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -551,16 +638,8 @@ export function UserHomeTab({
           </View>
         ) : (
           <>
-            {/* ── Search Bar ────────────────────────────────────────────── */}
-            <View style={s.searchContainer}>
-              <TouchableOpacity style={s.searchBox} onPress={() => setSearchVisible(true)} activeOpacity={0.85}>
-                <SearchIcon size={18} color={THEME.red} />
-                <Text style={s.searchPlaceholder}>Search dishes, restaurants...</Text>
-              </TouchableOpacity>
-            </View>
-
-            {/* ── Interactive Banner Carousel ──────────────────────── */}
-            {banners.length > 0 && (
+            {/* ── Interactive Banner Carousel / Promo Card ──────────── */}
+            {banners.length > 0 ? (
               <View style={s.bannerSection}>
                 <FlatList
                   ref={bannerRef}
@@ -637,46 +716,58 @@ export function UserHomeTab({
                   </View>
                 )}
               </View>
-            )}
-
-            {/* ── Filter Pills ─────────────────────────────────────── */}
-            <View style={s.filterPillSection}>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.filterPillRow}>
-                {['All', 'Open now', 'Top rated', 'Fast delivery', 'Pure veg'].map(filter => {
-                  const isActive = activeFilter === filter;
-                  return (
-                    <TouchableOpacity
-                      key={filter}
-                      style={[s.filterPill, isActive && s.filterPillActive]}
-                      onPress={() => setActiveFilter(filter)}
-                      activeOpacity={0.8}
-                    >
-                      <Text style={[s.filterPillTxt, isActive && s.filterPillTxtActive]}>{filter}</Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </ScrollView>
-            </View>
-
-            {/* ── Popular Dishes Grid (Real Items) ─────────────────── */}
-            {popularItems.length > 0 && (
-              <View style={s.section}>
-                <View style={s.sectionHeader}>
-                  <View>
-                    <Text style={s.sectionTitle}>Popular dishes</Text>
-                    <Text style={s.sectionSubtitle}>Picked fresh from nearby kitchens</Text>
+            ) : coupons.length > 0 ? (
+              <View style={s.bannerSection}>
+                <LinearGradient
+                  colors={[THEME.dark, THEME.darkElevated]}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={s.heroPromoCard}
+                >
+                  <View style={s.heroPromoLeft}>
+                    <Text style={s.heroPromoEyebrow}>Craving Something Special?</Text>
+                    <Text style={s.heroPromoHeadline}>
+                      {coupons[0].discountType === 'PERCENTAGE' || coupons[0].type === 'percent'
+                        ? `${Number(coupons[0].discountValue ?? coupons[0].discount ?? 0)}% OFF`
+                        : `₹${Number(coupons[0].discountValue ?? coupons[0].discount ?? 0)} OFF`}
+                    </Text>
+                    <Text style={s.heroPromoCode} numberOfLines={1}>
+                      Use Code: {coupons[0].code || 'CRAVE50'}
+                    </Text>
                   </View>
-                  <TouchableOpacity style={s.seeAllBtn} onPress={() => setSeeAllMode('items')} activeOpacity={0.75}>
-                    <Text style={s.seeAllText}>See all</Text>
-                    <ArrowRightIcon size={14} color={THEME.red} />
+                  <TouchableOpacity
+                    style={s.heroPromoCta}
+                    onPress={() => setSeeAllMode('restaurants')}
+                    activeOpacity={0.85}
+                  >
+                    <Text style={s.heroPromoCtaText}>Order Now</Text>
                   </TouchableOpacity>
-                </View>
-
-                <View style={s.gridWrap}>
-                  {popularItems.slice(0, 4).map((it, idx) => renderItemGridCard(it, idx))}
-                </View>
+                </LinearGradient>
               </View>
-            )}
+            ) : null}
+
+            {/* ── Explore Categories (Folder-Style 3×2 Grid) ───────── */}
+            <CategoryFolderGrid
+              folders={categoryFolders}
+              totalCategoryCount={categoryFolders.length}
+              onSelectCategory={folder => setSelectedFolder(folder)}
+              onSeeAll={() => setSeeAllMode('categories')}
+            />
+
+            {/* ── Popular Items (4-Column × 2-Row Grid) ────────────── */}
+            <PopularItemsGrid
+              items={popularItems}
+              onOpenRestaurant={onOpenRestaurant}
+              onSeeAll={() => setSeeAllMode('items')}
+            />
+
+            {/* ── Top Restaurants Near You (Slidable Diamond Carousel) ─ */}
+            <DiamondRestaurantCarousel
+              restaurants={topRatedRestaurants}
+              getIsOpen={getIsOpen}
+              onOpenRestaurant={rId => onOpenRestaurant(rId)}
+              onViewMap={() => setMapModalVisible(true)}
+            />
 
             {/* ── Coupons / Vouchers Strip ─────────────────────────── */}
             {coupons.length > 0 && (
@@ -722,11 +813,11 @@ export function UserHomeTab({
               </View>
             )}
 
-            {/* ── Restaurants 2-Column Grid ────────────────────────── */}
+            {/* ── Nearby Restaurants (Filterable List) ─────────────── */}
             <View style={s.section}>
               <View style={s.sectionHeader}>
                 <View>
-                  <Text style={s.sectionTitle}>Restaurants near you</Text>
+                  <Text style={s.sectionTitle}>Browse all kitchens</Text>
                   <Text style={s.sectionSubtitle}>
                     {filteredRestaurants.length} places ready to serve
                   </Text>
@@ -743,6 +834,30 @@ export function UserHomeTab({
                 )}
               </View>
 
+              <View style={s.filterPillSection}>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={s.restaurantFilterPillRow}
+                >
+                  {['All', 'Open now', 'Top rated', 'Fast delivery', 'Pure veg'].map(filter => {
+                    const isActive = activeFilter === filter;
+                    return (
+                      <TouchableOpacity
+                        key={filter}
+                        style={[s.filterPill, isActive && s.filterPillActive]}
+                        onPress={() => setActiveFilter(filter)}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={[s.filterPillTxt, isActive && s.filterPillTxtActive]}>
+                          {filter}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+              </View>
+
               {filteredRestaurants.length === 0 ? (
                 <View style={s.empty}>
                   <Text style={{ fontSize: 34, marginBottom: 8 }}>📍</Text>
@@ -751,7 +866,7 @@ export function UserHomeTab({
                 </View>
               ) : (
                 <View style={s.gridWrap}>
-                  {filteredRestaurants.slice(0, 6).map((r, idx) => renderRestaurantGridCard(r, idx))}
+                  {filteredRestaurants.slice(0, 6).map((r, idx) => renderRestaurantGridCard(r, idx, false))}
                 </View>
               )}
             </View>
@@ -803,42 +918,82 @@ export function UserHomeTab({
               <ChevronLeftIcon size={20} color={THEME.ink} />
             </TouchableOpacity>
             <Text style={s.modalTitle}>
-              {seeAllMode === 'restaurants' ? 'All Restaurants' : 'Popular Dishes'}
+              {seeAllMode === 'categories'
+                ? 'All Categories'
+                : seeAllMode === 'restaurants'
+                ? 'All Restaurants'
+                : 'Popular Dishes'}
             </Text>
-            <TouchableOpacity
-              style={[
-                s.modalFilterPill,
-                ((seeAllMode === 'restaurants' && openOnlyRest) ||
-                  (seeAllMode === 'items' && vegOnlyItems)) &&
-                  s.modalFilterPillActive,
-              ]}
-              onPress={() => {
-                if (seeAllMode === 'restaurants') setOpenOnlyRest(v => !v);
-                else setVegOnlyItems(v => !v);
-              }}
-            >
-              <Text
+            {seeAllMode !== 'categories' && (
+              <TouchableOpacity
                 style={[
-                  s.modalFilterText,
+                  s.modalFilterPill,
                   ((seeAllMode === 'restaurants' && openOnlyRest) ||
                     (seeAllMode === 'items' && vegOnlyItems)) &&
-                    { color: '#FFF' },
+                    s.modalFilterPillActive,
                 ]}
+                onPress={() => {
+                  if (seeAllMode === 'restaurants') setOpenOnlyRest(v => !v);
+                  else setVegOnlyItems(v => !v);
+                }}
               >
-                {seeAllMode === 'restaurants' ? 'Open Only' : 'Veg Only'}
-              </Text>
-            </TouchableOpacity>
+                <Text
+                  style={[
+                    s.modalFilterText,
+                    ((seeAllMode === 'restaurants' && openOnlyRest) ||
+                      (seeAllMode === 'items' && vegOnlyItems)) &&
+                      { color: '#FFF' },
+                  ]}
+                >
+                  {seeAllMode === 'restaurants' ? 'Open Only' : 'Veg Only'}
+                </Text>
+              </TouchableOpacity>
+            )}
           </View>
 
           <ScrollView contentContainerStyle={s.modalScroll} showsVerticalScrollIndicator={false}>
-            <View style={s.gridWrap}>
-              {seeAllMode === 'restaurants'
-                ? modalRestaurants.map((r, idx) => renderRestaurantGridCard(r, idx))
-                : modalItems.map((it, idx) => renderItemGridCard(it, idx))}
-            </View>
+            {seeAllMode === 'categories' ? (
+              <View style={s.allCategoriesGrid}>
+                {categoryFolders.map((folder, idx) => (
+                  <CategoryFolderCard
+                    key={`all-cat-${folder.name}-${idx}`}
+                    folder={folder}
+                    onPress={() => {
+                      setSeeAllMode(null);
+                      setSelectedFolder(folder);
+                    }}
+                  />
+                ))}
+              </View>
+            ) : seeAllMode === 'restaurants' ? (
+              <View style={s.modalRestaurantList}>
+                {modalRestaurants.map((r, idx) => renderRestaurantGridCard(r, idx, true))}
+              </View>
+            ) : (
+              <View style={s.gridWrap}>
+                {modalItems.map((it, idx) => renderItemGridCard(it, idx))}
+              </View>
+            )}
           </ScrollView>
         </View>
       </Modal>
+
+      <CategoryFolderModal
+        folder={selectedFolder}
+        onClose={() => setSelectedFolder(null)}
+        onOpenRestaurant={onOpenRestaurant}
+        onQuickAdd={handleQuickAdd}
+      />
+
+      <NearbyRestaurantsMapModal
+        visible={mapModalVisible}
+        restaurants={filteredRestaurants}
+        userLat={cart.deliveryAddress?.coordinates?.lat ?? cart.deliveryAddress?.lat}
+        userLng={cart.deliveryAddress?.coordinates?.lng ?? cart.deliveryAddress?.lng}
+        getIsOpen={getIsOpen}
+        onClose={() => setMapModalVisible(false)}
+        onOpenRestaurant={rId => onOpenRestaurant(rId)}
+      />
 
       <LocationSelectorModal
         visible={locationSelectorVisible}
@@ -903,7 +1058,7 @@ const s = StyleSheet.create({
   cartBadgeText: { color: '#FFF', fontSize: 10, fontWeight: '900' },
 
   scroll: { flex: 1 },
-  scrollContent: { paddingBottom: 110 },
+  scrollContent: { paddingBottom: 112 },
   loadingBox: { paddingVertical: 80, alignItems: 'center' },
   availabilityState: {
     flex: 1,
@@ -961,7 +1116,29 @@ const s = StyleSheet.create({
   searchPlaceholder: { color: THEME.inkMuted, fontSize: 14, fontWeight: '500' },
 
   // Banner
-  bannerSection: { marginTop: 6, marginBottom: 8, paddingHorizontal: 20 },
+  bannerSection: { marginTop: 14, marginBottom: 4, paddingHorizontal: 20 },
+  heroPromoCard: {
+    borderRadius: 18,
+    paddingHorizontal: 18,
+    paddingVertical: 18,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(225,29,72,0.35)',
+  },
+  heroPromoLeft: { flex: 1 },
+  heroPromoEyebrow: { color: '#E4E4E7', fontSize: 12, fontWeight: '600' },
+  heroPromoHeadline: { color: '#FFFFFF', fontSize: 24, fontWeight: '900', marginTop: 2 },
+  heroPromoCode: { color: THEME.redLight, fontSize: 12, fontWeight: '700', marginTop: 4 },
+  heroPromoCta: {
+    backgroundColor: THEME.red,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 999,
+  },
+  heroPromoCtaText: { color: '#FFFFFF', fontSize: 12, fontWeight: '800' },
   bannerSlide: {
     height: 158,
     borderRadius: 18,
@@ -987,8 +1164,8 @@ const s = StyleSheet.create({
   dotActive: { width: 20, backgroundColor: THEME.red },
 
   // Filter Pills
-  filterPillSection: { marginTop: 6, marginBottom: 4 },
-  filterPillRow: { paddingHorizontal: 20, gap: 8 },
+  filterPillSection: { marginTop: 2, marginBottom: 14 },
+  restaurantFilterPillRow: { gap: 8 },
   filterPill: {
     paddingHorizontal: 14,
     paddingVertical: 8,
@@ -1030,6 +1207,7 @@ const s = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 12,
   },
+  itemCarousel: { gap: 10, paddingRight: 20, paddingBottom: 2 },
   gridCard: {
     width: GRID_CARD_W,
     backgroundColor: THEME.card,
@@ -1043,6 +1221,22 @@ const s = StyleSheet.create({
     shadowRadius: 8,
     shadowOffset: { width: 0, height: 2 },
   },
+  restaurantFeatureCard: {
+    width: '100%',
+    borderRadius: 18,
+    elevation: 3,
+    shadowOpacity: 0.07,
+  },
+  restaurantFeatureImageWrap: { height: 166 },
+  restaurantFeatureBody: { padding: 13 },
+  restaurantFeatureTitle: { fontSize: 16 },
+  restaurantFeatureSub: { fontSize: 12 },
+  compactItemCard: { width: ITEM_CARD_W, borderRadius: 14, elevation: 1 },
+  compactItemImageWrap: { height: 98 },
+  compactItemBody: { padding: 8 },
+  compactItemTitle: { fontSize: 12.5 },
+  compactItemSub: { fontSize: 10 },
+  compactItemFooter: { marginTop: 6, paddingTop: 5 },
   gridImageWrap: { width: '100%', height: 118, backgroundColor: '#F4F4F5', position: 'relative' },
   gridImage: { width: '100%', height: '100%' },
   gridImageFallback: { flex: 1, justifyContent: 'center', alignItems: 'center' },
@@ -1175,7 +1369,7 @@ const s = StyleSheet.create({
   // Active order banner
   activeOrderBanner: {
     position: 'absolute',
-    bottom: 18,
+    bottom: 94,
     left: 16,
     right: 16,
     backgroundColor: THEME.dark,
@@ -1234,4 +1428,11 @@ const s = StyleSheet.create({
   modalFilterPillActive: { backgroundColor: THEME.red },
   modalFilterText: { color: THEME.ink, fontSize: 12, fontWeight: '700' },
   modalScroll: { padding: 20, paddingBottom: 40 },
+  modalRestaurantList: { width: '100%', gap: 12 },
+  allCategoriesGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    rowGap: 16,
+  },
 });

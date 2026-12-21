@@ -33,6 +33,7 @@ type Props = {
   idToken: string;
   partnerName: string;
   partnerRole: string;
+  onPartnerNameUpdate?: (newName: string) => void;
   onSignOut: () => void;
   mode: Mode;
   setMode: (mode: Mode) => void;
@@ -78,6 +79,7 @@ export function DeliverySettingsTab({
   idToken,
   partnerName,
   partnerRole,
+  onPartnerNameUpdate,
   onSignOut,
   mode,
   setMode,
@@ -91,6 +93,9 @@ export function DeliverySettingsTab({
   const [savingPreferences, setSavingPreferences] = useState(false);
   const [savingPayout, setSavingPayout] = useState(false);
   const [editingPayout, setEditingPayout] = useState(false);
+  const [editingName, setEditingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState(partnerName);
+  const [savingName, setSavingName] = useState(false);
   const [accountName, setAccountName] = useState('');
   const [accountNumber, setAccountNumber] = useState('');
   const [ifsc, setIfsc] = useState('');
@@ -104,6 +109,7 @@ export function DeliverySettingsTab({
         const snapshot = await getDeliverySettings(idToken);
         setSettings(snapshot);
         setMode(snapshot.profile.mode);
+        setNameDraft(snapshot.profile.name || partnerName);
         setAccountName(snapshot.bankDetails.accountName);
         setIfsc(snapshot.bankDetails.ifsc);
       } catch (error: any) {
@@ -289,6 +295,40 @@ export function DeliverySettingsTab({
     setEditingPayout(false);
   };
 
+  const handleSaveName = async () => {
+    const trimmed = nameDraft.trim();
+    if (trimmed.length < 2) {
+      showToast({
+        type: 'error',
+        title: 'Invalid name',
+        body: 'Enter a name with at least 2 characters.',
+      });
+      return;
+    }
+    setSavingName(true);
+    try {
+      await updateDeliverySettings(idToken, { name: trimmed });
+      setSettings(current =>
+        current ? { ...current, profile: { ...current.profile, name: trimmed } } : current,
+      );
+      onPartnerNameUpdate?.(trimmed);
+      setEditingName(false);
+      showToast({
+        type: 'success',
+        title: 'Name updated',
+        body: `Your display name is now ${trimmed}.`,
+      });
+    } catch (error: any) {
+      showToast({
+        type: 'error',
+        title: 'Could not update name',
+        body: error.message || 'Please try again.',
+      });
+    } finally {
+      setSavingName(false);
+    }
+  };
+
   const profile = settings?.profile;
   const hasActiveOrder = mode === 'ONLINE_BUSY' || profile?.hasActiveOrder === true;
   const shownName = profile?.name || partnerName;
@@ -331,9 +371,21 @@ export function DeliverySettingsTab({
               )}
             </View>
             <View style={styles.profileInfo}>
-              <Text style={styles.profileName} numberOfLines={1}>
-                {shownName}
-              </Text>
+              <View style={styles.profileNameRow}>
+                <Text style={[styles.profileName, { flexShrink: 1 }]} numberOfLines={1}>
+                  {shownName}
+                </Text>
+                <TouchableOpacity
+                  style={styles.editNamePill}
+                  onPress={() => {
+                    setNameDraft(shownName);
+                    setEditingName(v => !v);
+                  }}
+                  activeOpacity={0.75}
+                >
+                  <Text style={styles.editNamePillText}>{editingName ? 'Close' : 'Edit'}</Text>
+                </TouchableOpacity>
+              </View>
               <View style={styles.roleBadge}>
                 <Text style={styles.roleBadgeText}>DELIVERY PARTNER</Text>
               </View>
@@ -348,6 +400,44 @@ export function DeliverySettingsTab({
               </Text>
             </View>
           </View>
+
+          {editingName && (
+            <View style={styles.section}>
+              <Text style={styles.sectionTitle}>Change Display Name</Text>
+              <TextInput
+                style={styles.input}
+                value={nameDraft}
+                onChangeText={setNameDraft}
+                placeholder="Enter your name"
+                placeholderTextColor={theme.colors.ink400}
+                autoCapitalize="words"
+                editable={!savingName}
+              />
+              <View style={{ flexDirection: 'row', gap: 10 }}>
+                <TouchableOpacity
+                  style={[styles.secondaryButton, { flex: 1, marginTop: 0 }]}
+                  onPress={() => {
+                    setNameDraft(shownName);
+                    setEditingName(false);
+                  }}
+                  disabled={savingName}
+                >
+                  <Text style={styles.secondaryButtonText}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.primaryButton, { flex: 1, marginTop: 0 }]}
+                  onPress={handleSaveName}
+                  disabled={savingName}
+                >
+                  {savingName ? (
+                    <ActivityIndicator color="#FFFFFF" size="small" />
+                  ) : (
+                    <Text style={styles.primaryButtonText}>Save Name</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
 
           <View style={styles.section}>
             <Text style={styles.sectionTitle}>Availability</Text>
@@ -692,6 +782,20 @@ const styles = StyleSheet.create({
   avatarImage: { width: '100%', height: '100%' },
   avatarInitials: { color: theme.colors.brandPrimary, fontSize: 18, fontWeight: '900' },
   profileInfo: { flex: 1, minWidth: 0, marginLeft: 12, marginRight: 8 },
+  profileNameRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  editNamePill: {
+    backgroundColor: 'rgba(225,29,72,0.18)',
+    borderWidth: 1,
+    borderColor: 'rgba(251,113,133,0.45)',
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 999,
+  },
+  editNamePillText: {
+    color: theme.colors.brandRedLight,
+    fontSize: 10.5,
+    fontWeight: '800',
+  },
   profileName: { color: theme.colors.white, fontSize: 16, fontWeight: '900' },
   roleBadge: {
     alignSelf: 'flex-start',

@@ -27,6 +27,12 @@ const RANGE_OPTIONS: { key: RangeKey; label: string }[] = [
 ];
 
 const formatCurrency = (val: number) => `₹${Math.round(Number(val || 0)).toLocaleString('en-IN')}`;
+const formatShortDate = (iso?: string) => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+};
 
 export function RestaurantAnalyticsTab({ dashboard, restaurantId, apiFetch }: Props) {
   const [range, setRange] = useState<RangeKey>('7d');
@@ -86,6 +92,19 @@ export function RestaurantAnalyticsTab({ dashboard, restaurantId, apiFetch }: Pr
     : [];
   const topItems: any[] = Array.isArray(data.mostSellingItems) ? data.mostSellingItems : [];
   const maxSold = Math.max(1, ...topItems.map((it) => Number(it.totalSold || 0)));
+  const settSummary = data.settlementSummary || {};
+  const totalPendingAmount = Number(settSummary.totalPendingAmount || 0);
+  const totalPaidAmount = Number(settSummary.totalPaidAmount || 0);
+  const unsettledOrdersCount = Number(settSummary.unsettledOrdersCount || 0);
+  const unsettledGross = Number(settSummary.unsettledGross || 0);
+  const unsettledDeductions = Number(
+    (settSummary.unsettledCommission || 0) +
+      (settSummary.unsettledTaxes || 0) +
+      (settSummary.unsettledRefunds || 0),
+  );
+  const pendingCarryForward = Number(settSummary.pendingCarryForward || 0);
+  const pendingDraftCount = Number(settSummary.pendingDraftCount || 0);
+  const paidCount = Number(settSummary.paidCount || 0);
 
   return (
     <ScrollView
@@ -233,17 +252,75 @@ export function RestaurantAnalyticsTab({ dashboard, restaurantId, apiFetch }: Pr
         )}
       </View>
 
-      {/* Settlements & Payouts */}
-      {settlements.length > 0 && (
-        <View style={styles.card}>
-          <View style={styles.cardHeaderRow}>
-            <Text style={styles.cardTitle}>Settlements & Payouts</Text>
-            <Text style={styles.cardBadge}>{settlements.length} cycles</Text>
+      {/* Settlements & Pending Payouts */}
+      <View style={styles.card}>
+        <View style={styles.cardHeaderRow}>
+          <Text style={styles.cardTitle}>Settlements & Payouts</Text>
+          <Text style={styles.cardBadge}>
+            {settlements.length} {settlements.length === 1 ? 'cycle' : 'cycles'}
+          </Text>
+        </View>
+
+        <View style={styles.pctRow}>
+          <View style={[styles.pctPill, { backgroundColor: '#FFF7ED', borderColor: '#FED7AA' }]}>
+            <Text style={styles.settKpiLabel}>PENDING PAYOUT</Text>
+            <Text style={[styles.pctNum, { color: '#C2410C', marginTop: 2 }]}>
+              {formatCurrency(totalPendingAmount)}
+            </Text>
+            <Text style={styles.pctLabel} numberOfLines={1}>
+              {unsettledOrdersCount} unsettled
+              {pendingDraftCount > 0 ? ` · ${pendingDraftCount} draft` : ''}
+            </Text>
           </View>
-          {settlements.slice(0, 8).map((s, idx) => {
+          <View style={[styles.pctPill, { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' }]}>
+            <Text style={styles.settKpiLabel}>TOTAL SETTLED</Text>
+            <Text style={[styles.pctNum, { color: '#15803D', marginTop: 2 }]}>
+              {formatCurrency(totalPaidAmount)}
+            </Text>
+            <Text style={styles.pctLabel} numberOfLines={1}>
+              {paidCount} {paidCount === 1 ? 'payout' : 'payouts'}
+              {settSummary.lastPaidAt ? ` · ${formatShortDate(settSummary.lastPaidAt)}` : ''}
+            </Text>
+          </View>
+        </View>
+
+        {(unsettledOrdersCount > 0 || pendingCarryForward > 0) && (
+          <View style={styles.settBreakdownBox}>
+            <View style={styles.settBreakdownRow}>
+              <Text style={styles.settBreakdownLabel}>Unsettled Menu Sales ({unsettledOrdersCount})</Text>
+              <Text style={styles.settBreakdownValue}>{formatCurrency(unsettledGross)}</Text>
+            </View>
+            {unsettledDeductions > 0 && (
+              <View style={styles.settBreakdownRow}>
+                <Text style={styles.settBreakdownLabel}>Commission, Taxes & Refunds</Text>
+                <Text style={[styles.settBreakdownValue, { color: '#DC2626' }]}>
+                  -{formatCurrency(unsettledDeductions)}
+                </Text>
+              </View>
+            )}
+            {pendingCarryForward > 0 && (
+              <View style={styles.settBreakdownRow}>
+                <Text style={styles.settBreakdownLabel}>Carry-Forward Balance</Text>
+                <Text style={[styles.settBreakdownValue, { color: '#C2410C' }]}>
+                  +{formatCurrency(pendingCarryForward)}
+                </Text>
+              </View>
+            )}
+          </View>
+        )}
+
+        {settlements.length > 0 ? (
+          settlements.slice(0, 8).map((s, idx) => {
             const isPaid = s.status === 'PAID';
+            const isFailed = s.status === 'FAILED';
             const methodLabel =
               s.paymentMethod === 'RAZORPAY' ? 'Razorpay Auto' : s.paymentMethod || 'Manual';
+            const cycleStart = formatShortDate(s.billingCycle?.startDate);
+            const cycleEnd = formatShortDate(s.billingCycle?.endDate);
+            const cycleOrders = Array.isArray(s.ordersIncluded) ? s.ordersIncluded.length : 0;
+            const taxTotal = Array.isArray(s.metrics?.appliedTaxes)
+              ? s.metrics.appliedTaxes.reduce((sum: number, t: any) => sum + Number(t.amount || 0), 0)
+              : 0;
             return (
               <View
                 key={s._id || s.settlementId || idx}
@@ -253,31 +330,72 @@ export function RestaurantAnalyticsTab({ dashboard, restaurantId, apiFetch }: Pr
                 ]}
               >
                 <View style={{ flex: 1, paddingRight: 8 }}>
-                  <Text style={styles.listMain} numberOfLines={1}>
-                    {s.settlementId} · {methodLabel}
+                  <View style={styles.settTitleRow}>
+                    <Text style={styles.listMain} numberOfLines={1}>
+                      {s.settlementId}
+                    </Text>
+                    <View
+                      style={[
+                        styles.settStatusPill,
+                        isPaid
+                          ? styles.settStatusPaid
+                          : isFailed
+                            ? styles.settStatusFailed
+                            : styles.settStatusPending,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.settStatusText,
+                          { color: isPaid ? '#15803D' : isFailed ? '#DC2626' : '#B45309' },
+                        ]}
+                      >
+                        {s.status}
+                      </Text>
+                    </View>
+                  </View>
+                  <Text style={styles.listSub} numberOfLines={1}>
+                    {cycleStart && cycleEnd ? `${cycleStart} – ${cycleEnd}` : methodLabel}
+                    {cycleOrders > 0 ? ` · ${cycleOrders} orders` : ''}
+                    {cycleStart && cycleEnd ? ` · ${methodLabel}` : ''}
                   </Text>
                   <Text style={styles.listSub} numberOfLines={1}>
-                    {s.status}
-                    {s.transactionReference ? ` · Ref: ${s.transactionReference}` : ''}
-                    {Number(s.carryForwardAmount) > 0
-                      ? ` · Carry-Fwd: ₹${Number(s.carryForwardAmount).toFixed(2)}`
+                    Sales {formatCurrency(s.metrics?.grossSales || 0)} · Comm -
+                    {formatCurrency(s.metrics?.commissionAmount || 0)}
+                    {taxTotal > 0 ? ` · Tax -${formatCurrency(taxTotal)}` : ''}
+                    {Number(s.metrics?.previousCarryForward) > 0
+                      ? ` · Prev CF +${formatCurrency(s.metrics.previousCarryForward)}`
                       : ''}
-                    {s.payoutAdjustmentMode === 'OVERRIDE' ? ' · Adjusted' : ''}
                   </Text>
+                  {(s.transactionReference || Number(s.carryForwardAmount) > 0 || s.payoutAdjustmentMode === 'OVERRIDE') && (
+                    <Text style={styles.listSub} numberOfLines={1}>
+                      {s.transactionReference ? `Ref: ${s.transactionReference}` : ''}
+                      {Number(s.carryForwardAmount) > 0
+                        ? `${s.transactionReference ? ' · ' : ''}Carry-Fwd: ${formatCurrency(s.carryForwardAmount)}`
+                        : ''}
+                      {s.payoutAdjustmentMode === 'OVERRIDE'
+                        ? `${s.transactionReference || Number(s.carryForwardAmount) > 0 ? ' · ' : ''}Adjusted`
+                        : ''}
+                    </Text>
+                  )}
                 </View>
                 <Text
                   style={[
                     styles.settlementAmt,
-                    { color: isPaid ? '#15803D' : theme.colors.brandPrimary },
+                    { color: isPaid ? '#15803D' : isFailed ? '#DC2626' : theme.colors.brandPrimary },
                   ]}
                 >
                   ₹{Number(s.metrics?.netPayout || 0).toFixed(2)}
                 </Text>
               </View>
             );
-          })}
-        </View>
-      )}
+          })
+        ) : (
+          <Text style={[styles.muted, { marginTop: 10 }]}>
+            No settlement cycles drafted yet. Completed orders above will appear in your next payout cycle.
+          </Text>
+        )}
+      </View>
     </ScrollView>
   );
 }
@@ -495,6 +613,52 @@ const styles = StyleSheet.create({
   },
   settlementAmt: {
     fontSize: 14,
+    fontWeight: '800',
+  },
+  settKpiLabel: {
+    fontSize: 9,
+    fontWeight: '800',
+    letterSpacing: 0.6,
+    color: theme.colors.ink500,
+  },
+  settBreakdownBox: {
+    marginTop: 10,
+    marginBottom: 4,
+    padding: 10,
+    borderRadius: 12,
+    backgroundColor: theme.colors.bgSoft,
+    gap: 4,
+  },
+  settBreakdownRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  settBreakdownLabel: {
+    fontSize: 11,
+    color: theme.colors.ink700,
+    fontWeight: '600',
+  },
+  settBreakdownValue: {
+    fontSize: 12,
+    color: theme.colors.ink900,
+    fontWeight: '800',
+  },
+  settTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  settStatusPill: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  settStatusPaid: { backgroundColor: '#DCFCE7' },
+  settStatusPending: { backgroundColor: '#FEF3C7' },
+  settStatusFailed: { backgroundColor: '#FEE2E2' },
+  settStatusText: {
+    fontSize: 9,
     fontWeight: '800',
   },
   muted: {

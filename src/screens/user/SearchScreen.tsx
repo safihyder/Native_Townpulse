@@ -35,19 +35,147 @@ type FilterTab = 'All' | 'Restaurants' | 'Dishes' | 'Cuisines';
 
 const TABS: FilterTab[] = ['All', 'Restaurants', 'Dishes', 'Cuisines'];
 
+interface SearchRestaurant {
+  _id?: string;
+  restaurantId?: string;
+  name?: string;
+  cuisine?: string[];
+  description?: string;
+  type?: string;
+  isOpen?: boolean;
+  banner?: string[];
+  logo?: string;
+  rating?: number;
+  estimatedDeliveryTime?: string;
+}
+
+interface SearchItem {
+  _id?: string;
+  name?: string;
+  category?: string;
+  description?: string;
+  isVeg?: boolean;
+  effectivePrice?: number;
+  price?: number;
+  originalPrice?: number;
+  isBestSeller?: boolean;
+  isCombo?: boolean;
+  freebie?: { name?: string; variantName?: string; quantity?: number } | null;
+  restaurant?: { restaurantId?: string; _id?: string; name?: string } | null;
+  restaurantId?: string;
+}
+
+interface SearchPagination {
+  restaurantPage: number;
+  restaurantTotalPages: number;
+  itemPage: number;
+  itemTotalPages: number;
+}
+
+const INITIAL_PAGINATION: SearchPagination = {
+  restaurantPage: 1,
+  restaurantTotalPages: 1,
+  itemPage: 1,
+  itemTotalPages: 1,
+};
+
+function getTotalPages(value: unknown): number {
+  const totalPages = Number(value);
+  return Number.isFinite(totalPages) && totalPages > 0 ? totalPages : 1;
+}
+
+function mergeServerResults(
+  current: SearchResult[],
+  restaurants: SearchRestaurant[],
+  items: SearchItem[],
+): SearchResult[] {
+  const merged = [...current];
+  const existingRestaurantIds = new Set(
+    current
+      .filter((result): result is Extract<SearchResult, { kind: 'restaurant' }> => result.kind === 'restaurant')
+      .map(result => result.restaurant.restaurantId || result.restaurant._id),
+  );
+  const existingItemIds = new Set(
+    current
+      .filter((result): result is Extract<SearchResult, { kind: 'dish' }> => result.kind === 'dish')
+      .map(result => result.item._id),
+  );
+
+  for (const restaurant of restaurants) {
+    const id = restaurant.restaurantId || restaurant._id;
+    if (id && !existingRestaurantIds.has(id)) {
+      existingRestaurantIds.add(id);
+      merged.push({
+        kind: 'restaurant',
+        score: 0.9,
+        restaurant: {
+          _id: restaurant._id || id,
+          restaurantId: id,
+          name: restaurant.name || 'Restaurant',
+          cuisine: restaurant.cuisine || [],
+          description: restaurant.description,
+          type: restaurant.type,
+          isOpen: restaurant.isOpen,
+          banner: restaurant.banner,
+          logo: restaurant.logo,
+          rating: restaurant.rating,
+          avgDeliveryTime: restaurant.estimatedDeliveryTime,
+        },
+      });
+    }
+  }
+
+  for (const item of items) {
+    const id = item._id;
+    if (id && !existingItemIds.has(id)) {
+      existingItemIds.add(id);
+      merged.push({
+        kind: 'dish',
+        score: 0.9,
+        item: {
+          _id: id,
+          name: item.name || 'Dish',
+          category: item.category || 'General',
+          description: item.description,
+          isVeg: Boolean(item.isVeg),
+          price: Number(item.effectivePrice ?? item.price ?? 0),
+          originalPrice: item.originalPrice ? Number(item.originalPrice) : undefined,
+          isBestSeller: Boolean(item.isBestSeller),
+          isCombo: Boolean(item.isCombo),
+          freebie: item.freebie?.name
+            ? {
+                name: item.freebie.name,
+                variantName: item.freebie.variantName,
+                quantity: item.freebie.quantity,
+              }
+            : null,
+          restaurantId: item.restaurant?.restaurantId || item.restaurant?._id || item.restaurantId || '',
+          restaurantName: item.restaurant?.name || 'Restaurant',
+        },
+      });
+    }
+  }
+
+  return merged;
+}
+
 export default function SearchScreen({ onClose, onSelectRestaurant }: Props) {
   const { cart } = useCart();
   const { statusMap } = useRestaurantSocket();
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState<FilterTab>('All');
   const [results, setResults] = useState<SearchResult[]>([]);
+  const [pagination, setPagination] = useState<SearchPagination>(INITIAL_PAGINATION);
   const [recent, setRecent] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [searchingServer, setSearchingServer] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreError, setLoadMoreError] = useState(false);
   const [cacheReady, setCacheReady] = useState(false);
 
   const inputRef = useRef<TextInput>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const searchRequestIdRef = useRef(0);
   const slideAnim = useRef(new Animated.Value(40)).current;
   const opacityAnim = useRef(new Animated.Value(0)).current;
 
@@ -113,97 +241,54 @@ export default function SearchScreen({ onClose, onSelectRestaurant }: Props) {
 
   useEffect(() => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
+    const requestId = ++searchRequestIdRef.current;
     const trimmed = query.trim();
     if (!trimmed) {
       setResults([]);
+      setPagination(INITIAL_PAGINATION);
       setSearchingServer(false);
+      setLoadingMore(false);
+      setLoadMoreError(false);
       return;
     }
 
     const cache = getCachedData();
     const localMatches = searchAll(trimmed, cache);
     setResults(localMatches);
+    setPagination(INITIAL_PAGINATION);
+    setLoadingMore(false);
+    setLoadMoreError(false);
     setSearchingServer(true);
 
     debounceRef.current = setTimeout(async () => {
       try {
         const [serverRestRes, serverItemsRes] = await Promise.all([
-          searchRestaurants({ q: trimmed, ...(deliveryCoords || {}), limit: 20 }).catch(() => ({
+          searchRestaurants({ q: trimmed, ...(deliveryCoords || {}), page: 1, limit: 20 }).catch(() => ({
             restaurants: [],
           })),
-          searchItems({ q: trimmed, ...(deliveryCoords || {}), limit: 30 }).catch(() => ({
+          searchItems({ q: trimmed, ...(deliveryCoords || {}), page: 1, limit: 30 }).catch(() => ({
             items: [],
           })),
         ]);
 
-        const serverRests = serverRestRes?.restaurants ?? [];
-        const serverItems = serverItemsRes?.items ?? [];
-        if (serverRests.length === 0 && serverItems.length === 0) return;
-
-        const merged: SearchResult[] = [...localMatches];
-        const existingRestIds = new Set(
-          localMatches
-            .filter(r => r.kind === 'restaurant')
-            .map(r => (r as any).restaurant?.restaurantId || (r as any).restaurant?._id),
+        if (requestId !== searchRequestIdRef.current) return;
+        setResults(
+          mergeServerResults(
+            localMatches,
+            serverRestRes?.restaurants ?? [],
+            serverItemsRes?.items ?? [],
+          ),
         );
-        const existingDishIds = new Set(
-          localMatches.filter(r => r.kind === 'dish').map(r => (r as any).item?._id),
-        );
-
-        for (const sr of serverRests) {
-          const id = sr.restaurantId || sr._id;
-          if (id && !existingRestIds.has(id)) {
-            existingRestIds.add(id);
-            merged.push({
-              kind: 'restaurant',
-              score: 0.9,
-              restaurant: {
-                _id: sr._id || id,
-                restaurantId: id,
-                name: sr.name || 'Restaurant',
-                cuisine: sr.cuisine || [],
-                description: sr.description,
-                type: sr.type,
-                isOpen: sr.isOpen,
-                banner: sr.banner,
-                logo: sr.logo,
-                rating: sr.rating,
-                avgDeliveryTime: sr.estimatedDeliveryTime,
-              },
-            });
-          }
-        }
-
-        for (const si of serverItems) {
-          const id = si._id;
-          if (id && !existingDishIds.has(id)) {
-            existingDishIds.add(id);
-            merged.push({
-              kind: 'dish',
-              score: 0.9,
-              item: {
-                _id: id,
-                name: si.name || 'Dish',
-                category: si.category || 'General',
-                description: si.description,
-                isVeg: Boolean(si.isVeg),
-                price: Number(si.effectivePrice ?? si.price ?? 0),
-                originalPrice: si.originalPrice ? Number(si.originalPrice) : undefined,
-                isBestSeller: Boolean(si.isBestSeller),
-                isCombo: Boolean(si.isCombo),
-                freebie: si.freebie?.name ? { name: si.freebie.name, variantName: si.freebie.variantName, quantity: si.freebie.quantity } : null,
-                restaurantId: si.restaurant?.restaurantId || si.restaurant?._id || si.restaurantId || '',
-                restaurantName: si.restaurant?.name || 'Restaurant',
-              },
-            });
-          }
-        }
-
-        setResults(merged);
+        setPagination({
+          restaurantPage: 1,
+          restaurantTotalPages: getTotalPages(serverRestRes?.totalPages),
+          itemPage: 1,
+          itemTotalPages: getTotalPages(serverItemsRes?.totalPages),
+        });
       } catch {
         // Keep local matches
       } finally {
-        setSearchingServer(false);
+        if (requestId === searchRequestIdRef.current) setSearchingServer(false);
       }
     }, 250);
 
@@ -211,6 +296,78 @@ export default function SearchScreen({ onClose, onSelectRestaurant }: Props) {
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
   }, [query, cacheReady, deliveryCoords]);
+
+  const hasMoreRestaurants = pagination.restaurantPage < pagination.restaurantTotalPages;
+  const hasMoreItems = pagination.itemPage < pagination.itemTotalPages;
+  const hasMoreForTab =
+    tab === 'All'
+      ? hasMoreRestaurants || hasMoreItems
+      : tab === 'Restaurants'
+        ? hasMoreRestaurants
+        : tab === 'Dishes' && hasMoreItems;
+
+  const loadMore = useCallback(async () => {
+    const trimmed = query.trim();
+    const shouldLoadRestaurants =
+      (tab === 'All' || tab === 'Restaurants') &&
+      pagination.restaurantPage < pagination.restaurantTotalPages;
+    const shouldLoadItems =
+      (tab === 'All' || tab === 'Dishes') && pagination.itemPage < pagination.itemTotalPages;
+
+    if (!trimmed || loadingMore || (!shouldLoadRestaurants && !shouldLoadItems)) return;
+
+    const requestId = searchRequestIdRef.current;
+    const nextRestaurantPage = pagination.restaurantPage + 1;
+    const nextItemPage = pagination.itemPage + 1;
+    setLoadingMore(true);
+    setLoadMoreError(false);
+
+    try {
+      const [restaurantResult, itemResult] = await Promise.all([
+        shouldLoadRestaurants
+          ? searchRestaurants({
+              q: trimmed,
+              ...(deliveryCoords || {}),
+              page: nextRestaurantPage,
+              limit: 20,
+            })
+              .then(response => ({ response, failed: false }))
+              .catch(() => ({ response: null, failed: true }))
+          : Promise.resolve({ response: null, failed: false }),
+        shouldLoadItems
+          ? searchItems({
+              q: trimmed,
+              ...(deliveryCoords || {}),
+              page: nextItemPage,
+              limit: 30,
+            })
+              .then(response => ({ response, failed: false }))
+              .catch(() => ({ response: null, failed: true }))
+          : Promise.resolve({ response: null, failed: false }),
+      ]);
+
+      if (requestId !== searchRequestIdRef.current) return;
+
+      const serverRestaurants = restaurantResult.response?.restaurants ?? [];
+      const serverItems = itemResult.response?.items ?? [];
+      setResults(current => mergeServerResults(current, serverRestaurants, serverItems));
+      setPagination(current => ({
+        restaurantPage: restaurantResult.failed ? current.restaurantPage : nextRestaurantPage,
+        restaurantTotalPages: restaurantResult.response
+          ? getTotalPages(restaurantResult.response.totalPages)
+          : current.restaurantTotalPages,
+        itemPage: itemResult.failed ? current.itemPage : nextItemPage,
+        itemTotalPages: itemResult.response
+          ? getTotalPages(itemResult.response.totalPages)
+          : current.itemTotalPages,
+      }));
+      setLoadMoreError(restaurantResult.failed || itemResult.failed);
+    } catch {
+      if (requestId === searchRequestIdRef.current) setLoadMoreError(true);
+    } finally {
+      if (requestId === searchRequestIdRef.current) setLoadingMore(false);
+    }
+  }, [deliveryCoords, loadingMore, pagination, query, tab]);
 
   const handleSelect = useCallback(
     async (q: string, restaurantId?: string, itemId?: string) => {
@@ -530,6 +687,21 @@ export default function SearchScreen({ onClose, onSelectRestaurant }: Props) {
               <Text style={st.emptySubtitle}>Try searching a different dish, restaurant, or cuisine</Text>
             </View>
           }
+          ListFooterComponent={
+            hasMoreForTab ? (
+              <View style={st.loadMoreWrap}>
+                {loadingMore ? (
+                  <ActivityIndicator color={theme.colors.brandPrimary} />
+                ) : (
+                  <TouchableOpacity onPress={loadMore} style={st.loadMoreButton} activeOpacity={0.75}>
+                    <Text style={st.loadMoreText}>
+                      {loadMoreError ? 'Could not load more. Tap to retry' : 'Load more results'}
+                    </Text>
+                  </TouchableOpacity>
+                )}
+              </View>
+            ) : null
+          }
         />
       )}
     </Animated.View>
@@ -622,6 +794,9 @@ const st = StyleSheet.create({
   tabBadgeText: { fontSize: 10, fontWeight: '800', color: theme.colors.ink900 },
 
   resultsList: { padding: 16, gap: 10, paddingBottom: 40 },
+  loadMoreWrap: { alignItems: 'center', paddingVertical: 18 },
+  loadMoreButton: { paddingHorizontal: 18, paddingVertical: 10 },
+  loadMoreText: { color: theme.colors.brandPrimary, fontSize: 13, fontWeight: '700' },
   resultCard: {
     flexDirection: 'row',
     alignItems: 'center',

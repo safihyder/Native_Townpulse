@@ -17,6 +17,7 @@ import {
 } from 'react-native';
 import { appConfig } from '../../config/appConfig';
 import {
+  deactivateTownPulseAccount,
   updateTownPulseUserEmail,
   type SyncedTownPulseSession,
 } from '../../services/backendAuth';
@@ -58,6 +59,8 @@ export default function ProfileTab({
   const [saving, setSaving] = useState(false);
   const [locModalVisible, setLocModalVisible] = useState(false);
   const [logoutConfirmVisible, setLogoutConfirmVisible] = useState(false);
+  const [deleteConfirmVisible, setDeleteConfirmVisible] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
 
   // Form State
   const [name, setName] = useState(session.user.name || '');
@@ -93,6 +96,28 @@ export default function ProfileTab({
     setName(session.user.name || '');
     setEmail(session.user.email || '');
     setIsEditing(false);
+  };
+
+  const handleDeleteAccount = async () => {
+    try {
+      setDeletingAccount(true);
+      const idToken = await getFreshFirebaseIdToken().catch(() => session.idToken);
+      await deactivateTownPulseAccount(idToken);
+      showToast({
+        type: 'success',
+        title: 'Account Deleted',
+        body: 'Your account has been deleted.',
+      });
+      onSignOut();
+    } catch (err: any) {
+      showToast({
+        type: 'error',
+        title: 'Delete Failed',
+        body: err?.message || 'Could not delete your account. Please try again.',
+      });
+    } finally {
+      setDeletingAccount(false);
+    }
   };
 
   const handleSave = async () => {
@@ -332,13 +357,35 @@ export default function ProfileTab({
                 <Text style={st.chevron}>›</Text>
               </TouchableOpacity>
             </View>
+
+            <TouchableOpacity
+              style={[st.logOutBtn, { marginTop: 18 }]}
+              onPress={() => setLogoutConfirmVisible(true)}
+              disabled={deletingAccount}
+              activeOpacity={0.82}
+            >
+              <Text style={st.logOutText}>Log Out</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[st.deleteAccountBtn, { marginTop: 12 }]}
+              onPress={() => setDeleteConfirmVisible(true)}
+              disabled={deletingAccount}
+              activeOpacity={0.82}
+            >
+              {deletingAccount ? (
+                <ActivityIndicator color={theme.colors.danger} />
+              ) : (
+                <Text style={st.deleteAccountText}>Delete Account</Text>
+              )}
+            </TouchableOpacity>
           </>
         )}
       </ScrollView>
 
-      {/* ── Footer ───────────────────────────────────────────────────────── */}
-      <View style={st.footer}>
-        {isEditing ? (
+      {/* ── Footer (Edit Mode Only) ──────────────────────────────────────── */}
+      {isEditing && (
+        <View style={st.footer}>
           <PressableScale onPress={handleSave} disabled={saving} style={st.saveBtn}>
             {saving ? (
               <ActivityIndicator color="#FFFFFF" />
@@ -346,16 +393,8 @@ export default function ProfileTab({
               <Text style={st.saveBtnText}>Save Changes</Text>
             )}
           </PressableScale>
-        ) : (
-          <TouchableOpacity
-            style={st.logOutBtn}
-            onPress={() => setLogoutConfirmVisible(true)}
-            activeOpacity={0.82}
-          >
-            <Text style={st.logOutText}>Log Out</Text>
-          </TouchableOpacity>
-        )}
-      </View>
+        </View>
+      )}
 
       {/* ── Modals ───────────────────────────────────────────────────────── */}
       <LocationSelectorModal
@@ -378,6 +417,19 @@ export default function ProfileTab({
           onSignOut();
         }}
         onCancel={() => setLogoutConfirmVisible(false)}
+      />
+
+      <ConfirmDialog
+        visible={deleteConfirmVisible}
+        title="Delete Account?"
+        message="This will permanently delete your account and sign you out. This action cannot be undone."
+        confirmLabel="Delete Account"
+        destructive
+        onConfirm={() => {
+          setDeleteConfirmVisible(false);
+          handleDeleteAccount();
+        }}
+        onCancel={() => setDeleteConfirmVisible(false)}
       />
     </View>
   );
@@ -539,7 +591,7 @@ const st = StyleSheet.create({
   footer: {
     paddingHorizontal: 16,
     paddingTop: 12,
-    paddingBottom: 26,
+    paddingBottom: 92,
     backgroundColor: theme.colors.white,
     borderTopWidth: 1,
     borderTopColor: theme.colors.lineLight,
@@ -561,4 +613,13 @@ const st = StyleSheet.create({
     alignItems: 'center',
   },
   logOutText: { color: theme.colors.brandPrimary, fontSize: 15, fontWeight: '800' },
+  deleteAccountBtn: {
+    backgroundColor: theme.colors.white,
+    borderWidth: 1,
+    borderColor: theme.colors.line,
+    borderRadius: 14,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  deleteAccountText: { color: theme.colors.danger, fontSize: 15, fontWeight: '800' },
 });

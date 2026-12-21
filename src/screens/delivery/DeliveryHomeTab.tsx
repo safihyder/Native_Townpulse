@@ -756,13 +756,20 @@ export function DeliveryHomeTab({
           </Text>
 
           {(() => {
-            const displayEarnings =
-              activeOrder.delivery?.lockedEarnings?.total ?? activeOrder.estimatedEarnings;
-            const displaySurge =
-              activeOrder.delivery?.lockedEarnings?.surgeBonus ?? activeOrder.surgeBonus;
+            const locked = activeOrder.delivery?.lockedEarnings;
+            const displayEarnings = locked?.total ?? activeOrder.estimatedEarnings;
+            const displaySurge = locked?.surgeBonus ?? activeOrder.surgeBonus;
+            const totalTripKm =
+              locked?.distanceKm ??
+              activeOrder.delivery?.routePreview?.roadDistanceKm ??
+              activeOrder.delivery?.routePreview?.distanceKm;
+            const hasLegs =
+              locked &&
+              Number(locked.firstMileKm) > 0 &&
+              Number(locked.lastMileKm) > 0;
             if (
               !activeOrder.delivery?.routePreview?.etaMinutes &&
-              !activeOrder.delivery?.routePreview?.roadDistanceKm &&
+              !totalTripKm &&
               displayEarnings === undefined
             ) {
               return null;
@@ -778,11 +785,14 @@ export function DeliveryHomeTab({
                   </View>
                 ) : null}
 
-                {activeOrder.delivery?.routePreview?.roadDistanceKm ? (
+                {totalTripKm ? (
                   <View style={mapStyles.etaChip}>
                     <LocationPinIcon size={14} color={theme.colors.ink500} />
                     <Text style={mapStyles.etaText}>
-                      {Number(activeOrder.delivery.routePreview.roadDistanceKm).toFixed(1)} km
+                      {Number(totalTripKm).toFixed(1)} km
+                      {hasLegs
+                        ? ` (${Number(locked.firstMileKm).toFixed(1)}+${Number(locked.lastMileKm).toFixed(1)})`
+                        : ''}
                     </Text>
                   </View>
                 ) : null}
@@ -1383,7 +1393,8 @@ export function DeliveryHomeTab({
             </View>
           ) : (
             feed.map((item: any, idx: number) => {
-              const distVal = item.roadDistanceKm ?? item.distanceKm;
+              const distVal = item.totalDistanceKm ?? item.roadDistanceKm ?? item.distanceKm;
+              const hasLegs = item.firstMileKm != null && item.lastMileKm != null;
               const etaVal = item.etaMinutes;
               const restName = item.restaurant?.name || item.restaurantName;
               return (
@@ -1411,7 +1422,12 @@ export function DeliveryHomeTab({
                     {distVal != null && (
                       <View style={styles.feedMetaChip}>
                         <LocationPinIcon size={13} color={theme.colors.brandPrimary} />
-                        <Text style={styles.feedMetaText}>{Number(distVal).toFixed(1)} km</Text>
+                        <Text style={styles.feedMetaText}>
+                          {Number(distVal).toFixed(1)} km
+                          {hasLegs
+                            ? ` (${Number(item.firstMileKm).toFixed(1)} + ${Number(item.lastMileKm).toFixed(1)})`
+                            : ''}
+                        </Text>
                       </View>
                     )}
                     {etaVal != null && (

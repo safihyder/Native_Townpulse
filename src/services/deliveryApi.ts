@@ -55,6 +55,7 @@ export async function getDeliverySettings(idToken: string): Promise<DeliverySett
 export async function updateDeliverySettings(
   idToken: string,
   update: {
+    name?: string;
     deliveryProfile?: {
       notificationSettings?: {
         nearbyOrderAlerts?: boolean;

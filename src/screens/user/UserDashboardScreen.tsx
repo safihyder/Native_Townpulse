@@ -1,7 +1,15 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { BackHandler, StyleSheet, View } from 'react-native';
+import {
+  Animated,
+  BackHandler,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import type { SyncedTownPulseSession } from '../../services/backendAuth';
 import { UserHomeTab } from './UserHomeTab';
+import SearchScreen from './SearchScreen';
 import RestaurantMenuScreen from './RestaurantMenuScreen';
 import CartScreen from './CartScreen';
 import OrdersTab from './OrdersTab';
@@ -12,6 +20,13 @@ import ApplicationFormScreen from './ApplicationFormScreen';
 import { DeliveryPartnerRatingPrompt } from './DeliveryPartnerRatingPrompt';
 import { CartProvider, useCart } from '../../context/CartContext';
 import { useToast } from '../../context/ToastContext';
+import {
+  HomeIcon,
+  ProfileIcon,
+  ReceiptIcon,
+  SearchIcon,
+} from '../../components/SvgIcons';
+import { theme } from '../../theme/tokens';
 
 type Props = {
   session: SyncedTownPulseSession;
@@ -29,7 +44,34 @@ function DashboardInner({ session, onSignOut, onSessionUpdate }: Props) {
   const [highlightedItemId, setHighlightedItemId] = useState<string>('');
   const [trackingOrder, setTrackingOrder] = useState<any>(null);
   const [ratedOrderIds, setRatedOrderIds] = useState<string[]>([]);
+  const [searchVisible, setSearchVisible] = useState(false);
+  const [menuExpanded, setMenuExpanded] = useState(true);
+  const menuExpandAnim = useRef(new Animated.Value(1)).current;
   const lastBackPressRef = useRef(0);
+
+  const setExpandedAnimated = useCallback(
+    (expanded: boolean) => {
+      setMenuExpanded(expanded);
+      Animated.spring(menuExpandAnim, {
+        toValue: expanded ? 1 : 0,
+        friction: 8,
+        tension: 75,
+        useNativeDriver: true,
+      }).start();
+    },
+    [menuExpandAnim],
+  );
+
+  const handleScrollDirection = useCallback(
+    (dir: 'up' | 'down') => {
+      if (dir === 'down' && menuExpanded) {
+        setExpandedAnimated(false);
+      } else if (dir === 'up' && !menuExpanded) {
+        setExpandedAnimated(true);
+      }
+    },
+    [menuExpanded, setExpandedAnimated],
+  );
 
   const { idToken, user } = session;
   const { itemCount } = useCart();
@@ -139,6 +181,8 @@ function DashboardInner({ session, onSignOut, onSessionUpdate }: Props) {
     return (
       <ApplicationFormScreen
         idToken={idToken}
+        userEmail={user.email}
+        userPhone={user.phone}
         onBack={goBack}
       />
     );
@@ -152,6 +196,7 @@ function DashboardInner({ session, onSignOut, onSessionUpdate }: Props) {
             idToken={idToken}
             userName={user.name ?? 'there'}
             cartItemCount={itemCount}
+            onScrollDirection={handleScrollDirection}
             onOpenRestaurant={openRestaurant}
             onOpenCart={() => navigateTo('cart')}
             onOpenProfile={() => navigateTo('profile')}
@@ -179,6 +224,132 @@ function DashboardInner({ session, onSignOut, onSessionUpdate }: Props) {
           />
         )}
       </View>
+
+      {/* ── Expandable / Scroll-Aware Floating Menu ──────────────── */}
+      <View style={s.floatingAnchor} pointerEvents="box-none">
+        {menuExpanded ? (
+          <Animated.View
+            style={[
+              s.bottomBar,
+              {
+                opacity: menuExpandAnim.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [0.4, 1],
+                }),
+                transform: [
+                  {
+                    scaleX: menuExpandAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [0.42, 1],
+                    }),
+                  },
+                  {
+                    scaleY: menuExpandAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [0.9, 1],
+                    }),
+                  },
+                ],
+              },
+            ]}
+          >
+            <TouchableOpacity
+              style={[s.tabItem, screen === 'home' && !searchVisible && s.tabItemActive]}
+              onPress={() => {
+                resetTo('home');
+                setExpandedAnimated(false);
+              }}
+              activeOpacity={0.8}
+            >
+              <HomeIcon
+                size={20}
+                color={screen === 'home' && !searchVisible ? theme.colors.brandPrimary : theme.colors.ink500}
+              />
+              <Text style={[s.tabLabel, screen === 'home' && !searchVisible && s.tabLabelActive]}>
+                Home
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[s.tabItem, searchVisible && s.tabItemActive]}
+              onPress={() => {
+                setSearchVisible(true);
+                setExpandedAnimated(false);
+              }}
+              activeOpacity={0.8}
+            >
+              <SearchIcon
+                size={20}
+                color={searchVisible ? theme.colors.brandPrimary : theme.colors.ink500}
+              />
+              <Text style={[s.tabLabel, searchVisible && s.tabLabelActive]}>Search</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[s.tabItem, screen === 'orders' && s.tabItemActive]}
+              onPress={() => {
+                navigateTo('orders');
+                setExpandedAnimated(false);
+              }}
+              activeOpacity={0.8}
+            >
+              <ReceiptIcon
+                size={20}
+                color={screen === 'orders' ? theme.colors.brandPrimary : theme.colors.ink500}
+              />
+              <Text style={[s.tabLabel, screen === 'orders' && s.tabLabelActive]}>Orders</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[s.tabItem, screen === 'profile' && s.tabItemActive]}
+              onPress={() => {
+                navigateTo('profile');
+                setExpandedAnimated(false);
+              }}
+              activeOpacity={0.8}
+            >
+              <ProfileIcon
+                size={20}
+                color={screen === 'profile' ? theme.colors.brandPrimary : theme.colors.ink500}
+              />
+              <Text style={[s.tabLabel, screen === 'profile' && s.tabLabelActive]}>Profile</Text>
+            </TouchableOpacity>
+          </Animated.View>
+        ) : (
+          <TouchableOpacity
+            style={s.compactPill}
+            onPress={() => setExpandedAnimated(true)}
+            activeOpacity={0.88}
+          >
+            <View style={s.compactIconWrap}>
+              {screen === 'orders' ? (
+                <ReceiptIcon size={18} color={theme.colors.brandPrimary} />
+              ) : screen === 'profile' ? (
+                <ProfileIcon size={18} color={theme.colors.brandPrimary} />
+              ) : (
+                <HomeIcon size={18} color={theme.colors.brandPrimary} />
+              )}
+            </View>
+            <Text style={s.compactLabel}>
+              {screen === 'orders' ? 'Orders' : screen === 'profile' ? 'Profile' : 'Menu'}
+            </Text>
+            <View style={s.compactDots}>
+              <View style={s.compactDot} />
+              <View style={s.compactDot} />
+            </View>
+          </TouchableOpacity>
+        )}
+      </View>
+
+      {searchVisible && (
+        <SearchScreen
+          onClose={() => setSearchVisible(false)}
+          onSelectRestaurant={(id, itemId) => {
+            setSearchVisible(false);
+            openRestaurant(id, itemId);
+          }}
+        />
+      )}
     </View>
   );
 }
@@ -196,6 +367,90 @@ export function UserDashboardScreen({ session, onSignOut, onSessionUpdate }: Pro
 }
 
 const s = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#F7F8FA' },
+  root: { flex: 1, backgroundColor: theme.colors.brandCanvasDark },
   content: { flex: 1 },
+  floatingAnchor: {
+    position: 'absolute',
+    bottom: 14,
+    left: 16,
+    right: 16,
+    alignItems: 'center',
+  },
+  bottomBar: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+    backgroundColor: theme.colors.brandCard,
+    borderRadius: 28,
+    paddingVertical: 8,
+    paddingHorizontal: 8,
+    borderWidth: 1,
+    borderColor: theme.colors.lineLight,
+    elevation: 10,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.12,
+    shadowRadius: 16,
+  },
+  compactPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: theme.colors.brandCard,
+    borderRadius: 999,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderWidth: 1,
+    borderColor: theme.colors.brandRedBorder,
+    elevation: 8,
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.14,
+    shadowRadius: 12,
+  },
+  compactIconWrap: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: theme.colors.brandPrimarySoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  compactLabel: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: theme.colors.ink900,
+  },
+  compactDots: {
+    flexDirection: 'row',
+    gap: 3,
+    marginLeft: 2,
+  },
+  compactDot: {
+    width: 4,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: theme.colors.brandPrimary,
+  },
+  tabItem: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 6,
+    borderRadius: 20,
+    gap: 2,
+  },
+  tabItemActive: {
+    backgroundColor: theme.colors.brandPrimarySoft,
+  },
+  tabLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: theme.colors.ink500,
+  },
+  tabLabelActive: {
+    color: theme.colors.brandPrimary,
+    fontWeight: '800',
+  },
 });

@@ -29,6 +29,8 @@ import { theme } from '../../theme/tokens';
 
 type Props = {
   idToken: string;
+  userEmail?: string;
+  userPhone?: string;
   onBack: () => void;
 };
 
@@ -44,7 +46,25 @@ const EMAIL_REGEX = /^\S+@\S+\.\S+$/;
 const RESTAURANT_STEPS = ['Business Info', 'Location', 'Compliance'];
 const DELIVERY_STEPS = ['Rider & Info', 'Vehicle', 'KYC Docs'];
 
-export default function ApplicationFormScreen({ idToken, onBack }: Props) {
+function getValidEmail(raw?: string): string {
+  const email = (raw || '').trim();
+  if (
+    !email ||
+    email.endsWith('@townpulse.local') ||
+    email.includes('placeholder') ||
+    email.includes('example.com')
+  ) {
+    return '';
+  }
+  return email;
+}
+
+export default function ApplicationFormScreen({
+  idToken,
+  userEmail,
+  userPhone,
+  onBack,
+}: Props) {
   const { showToast } = useToast();
   const [appType, setAppType] = useState<AppType>(null);
   const [step, setStep] = useState<Step>(1);
@@ -54,8 +74,8 @@ export default function ApplicationFormScreen({ idToken, onBack }: Props) {
 
   // Restaurant Form State
   const [rName, setRName] = useState('');
-  const [rEmail, setREmail] = useState('');
-  const [rPhone, setRPhone] = useState('');
+  const [rEmail, setREmail] = useState(() => getValidEmail(userEmail));
+  const [rPhone, setRPhone] = useState(() => (userPhone || '').trim());
   const [rType, setRType] = useState<'RESTAURANT' | 'CLOUD_KITCHEN'>('RESTAURANT');
   const [rCuisine, setRCuisine] = useState('');
   const [rStreet, setRStreet] = useState('');
@@ -128,6 +148,13 @@ export default function ApplicationFormScreen({ idToken, onBack }: Props) {
     });
     return () => sub.remove();
   }, [appType, step]);
+
+  useEffect(() => {
+    const valid = getValidEmail(userEmail);
+    if (valid && !rEmail) {
+      setREmail(valid);
+    }
+  }, [userEmail, rEmail]);
 
   useEffect(() => {
     fetchExistingApps();

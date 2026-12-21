@@ -35,8 +35,13 @@ export function DeliveryDashboardScreen({ session, onSignOut }: Props) {
   const [activeTab, setActiveTab] = useState<Tab>('home');
   const [activeOrder, setActiveOrder] = useState<any>(null);
   const [mode, setMode] = useState<'OFFLINE' | 'ONLINE_AVAILABLE' | 'ONLINE_BUSY' | 'PAUSED'>('OFFLINE');
+  const [partnerName, setPartnerName] = useState(session.user.name || 'Rider');
   const [token, setToken] = React.useState('');
   const [tokenLoading, setTokenLoading] = React.useState(true);
+
+  React.useEffect(() => {
+    setPartnerName(session.user.name || 'Rider');
+  }, [session.user.name]);
 
   React.useEffect(() => {
     (async () => {
@@ -78,7 +83,7 @@ export function DeliveryDashboardScreen({ session, onSignOut }: Props) {
         <View style={[styles.tabContainer, activeTab !== 'home' && styles.hiddenTab]}>
           <DeliveryHomeTab
             idToken={token}
-            partnerName={session.user.name}
+            partnerName={partnerName}
             partnerUser={session.user}
             mode={mode}
             setMode={setMode}
@@ -98,8 +103,9 @@ export function DeliveryDashboardScreen({ session, onSignOut }: Props) {
         <View style={[styles.tabContainer, activeTab !== 'settings' && styles.hiddenTab]}>
           <DeliverySettingsTab
             idToken={token}
-            partnerName={session.user.name}
+            partnerName={partnerName}
             partnerRole={session.user.role}
+            onPartnerNameUpdate={setPartnerName}
             onSignOut={onSignOut}
             mode={mode}
             setMode={setMode}
@@ -128,7 +134,7 @@ export function DeliveryDashboardScreen({ session, onSignOut }: Props) {
               {assignedCity ? `DELIVERY · ${assignedCity}` : 'DELIVERY PARTNER'}
             </Text>
             <Text style={styles.partnerTitle} numberOfLines={1}>
-              {session.user.name || 'Rider'}
+              {partnerName}
             </Text>
           </View>
         </View>
