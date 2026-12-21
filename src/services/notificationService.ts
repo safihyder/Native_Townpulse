@@ -124,6 +124,14 @@ export function setupForegroundNotificationHandler() {
           ...(isOrderType ? { category: AndroidCategory.ALARM } : {}),
           pressAction: { id: 'default' },
         },
+        ios: {
+          sound: `${CUSTOM_ORDER_SOUND}.mp3`,
+          foregroundPresentationOptions: {
+            alert: true,
+            badge: true,
+            sound: true,
+          },
+        },
       });
     } catch (e) {
       console.error('[FCM Foreground] Notifee display error:', e);
