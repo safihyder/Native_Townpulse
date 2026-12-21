@@ -43,6 +43,10 @@ async function del(path: string, token: string) {
   return json;
 }
 
+/** GET /api/delivery-areas/check — Resolve whether coordinates are serviceable */
+export const checkDeliveryArea = (lat: number, lng: number) =>
+  get(`/api/delivery-areas/check?lat=${encodeURIComponent(String(lat))}&lng=${encodeURIComponent(String(lng))}`);
+
 /** GET /api/banners?activeOnly=true — Active home banners (optionally scoped by location) */
 export const getHomeBanners = async (params?: {
   lat?: number;
@@ -236,6 +240,14 @@ export const getCoupons = async (token?: string, restaurantId?: string) => {
     return { coupons: [], data: [] };
   }
 };
+
+export const getPendingDeliveryPartnerReviews = (token: string) =>
+  get('/api/reviews/delivery-partner/pending', token);
+
+export const submitDeliveryPartnerReview = (
+  token: string,
+  review: { orderId: string; rating: number; comment?: string },
+) => post('/api/reviews/delivery-partner', review, token);
 
 /** GET /api/auth/addresses — User's saved addresses */
 export const getAddresses = (token: string) => get('/api/auth/addresses', token);

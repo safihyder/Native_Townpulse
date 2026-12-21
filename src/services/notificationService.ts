@@ -1,6 +1,6 @@
 import { DeviceEventEmitter, Platform, PermissionsAndroid } from 'react-native';
 import messaging from '@react-native-firebase/messaging';
-import notifee, { AndroidImportance, AndroidCategory } from '@notifee/react-native';
+import notifee, { AndroidImportance, AndroidCategory, AndroidStyle } from '@notifee/react-native';
 
 /**
  * Requests notification permission from the user.
@@ -43,26 +43,34 @@ export async function requestNotificationPermission(): Promise<boolean> {
   }
 }
 
+export const ORDER_CHANNEL_ID = 'townpulse_orders_v2';
+export const GENERAL_CHANNEL_ID = 'townpulse_general_v2';
+export const CUSTOM_ORDER_SOUND = 'townpulse_order';
+
 /**
  * Creates both notification channels on app startup.
  * Safe to call multiple times — Android ignores duplicate channel creation.
  */
 export async function setupNotificationChannels(): Promise<void> {
   try {
+    // Clean up legacy channels whose sound was locked to 'default' on Android 8+
+    await notifee.deleteChannel('townpulse_orders_bg').catch(() => {});
+    await notifee.deleteChannel('townpulse_general').catch(() => {});
+
     await notifee.createChannel({
-      id: 'townpulse_orders_bg',
+      id: ORDER_CHANNEL_ID,
       name: 'Order Alerts',
       importance: AndroidImportance.HIGH,
-      sound: 'default',
+      sound: CUSTOM_ORDER_SOUND,
       vibration: true,
       vibrationPattern: [300, 500, 300, 500],
     });
 
     await notifee.createChannel({
-      id: 'townpulse_general',
+      id: GENERAL_CHANNEL_ID,
       name: 'General Updates',
       importance: AndroidImportance.DEFAULT,
-      sound: 'default',
+      sound: CUSTOM_ORDER_SOUND,
       vibration: true,
     });
   } catch (e) {
@@ -87,28 +95,22 @@ export function setupForegroundNotificationHandler() {
     console.log('[FCM Foreground] Received:', JSON.stringify(remoteMessage));
 
     const type = remoteMessage.data?.type;
-    const title = String(
+    const rawTitle = String(
       remoteMessage.notification?.title || remoteMessage.data?.title || 'TownPulse',
-    );
-    const body = String(
+    ).trim();
+    const rawBody = String(
       remoteMessage.notification?.body || remoteMessage.data?.body || '',
-    );
+    ).trim();
+    const title = rawTitle.length > 60 ? `${rawTitle.slice(0, 57)}...` : rawTitle;
+    const body = rawBody.length > 130 ? `${rawBody.slice(0, 127)}...` : rawBody;
 
-    // Pick channel based on message type
+    // Pick pre-created channel based on message type
     const isOrderType =
       type === 'NEW_ORDER_RECEIVED' || type === 'DELIVERY_REQUEST_ASSIGNED';
-    const chId = isOrderType ? 'townpulse_orders_bg' : 'townpulse_general';
+    const channelId = isOrderType ? ORDER_CHANNEL_ID : GENERAL_CHANNEL_ID;
     const imp = isOrderType ? AndroidImportance.HIGH : AndroidImportance.DEFAULT;
 
     try {
-      const channelId = await notifee.createChannel({
-        id: chId,
-        name: isOrderType ? 'Order Alerts' : 'General Updates',
-        importance: imp,
-        sound: 'default',
-        vibration: true,
-      });
-
       await notifee.displayNotification({
         title,
         body,
@@ -116,6 +118,9 @@ export function setupForegroundNotificationHandler() {
         android: {
           channelId,
           importance: imp,
+          sound: CUSTOM_ORDER_SOUND,
+          color: '#E11D48',
+          ...(body.length > 70 ? { style: { type: AndroidStyle.BIGTEXT, text: body } } : {}),
           ...(isOrderType ? { category: AndroidCategory.ALARM } : {}),
           pressAction: { id: 'default' },
         },

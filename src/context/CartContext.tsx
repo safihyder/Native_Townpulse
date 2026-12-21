@@ -32,6 +32,8 @@ export interface CartItem {
   addons?: SelectedAddon[]; // selected addons for this line item
   addonTotal?: number;      // sum of addon prices × qty
   image?: string;           // item image
+  freebie?: { itemId?: string; name: string; variantName?: string; quantity?: number } | null;
+  comboItems?: Array<{ itemId?: string; name: string; variantName?: string; quantity?: number }>;
 }
 
 interface CartState {
@@ -104,7 +106,20 @@ export function CartProvider({ children }: { children: React.ReactNode }) {
         return {
           ...prev,
           restaurantId, restaurantName,
-          items: prev.items.map(i => i.itemId === item.itemId ? { ...i, quantity: i.quantity + 1 } : i),
+          items: prev.items.map(i => {
+            if (i.itemId !== item.itemId) return i;
+            const hasNewAddons = (item.addons?.length ?? 0) > 0;
+            return {
+              ...i,
+              quantity: i.quantity + 1,
+              price: item.variantName ? item.price : i.price,
+              variantName: item.variantName ?? i.variantName,
+              addons: hasNewAddons ? item.addons : i.addons,
+              addonTotal: hasNewAddons ? (item.addonTotal ?? 0) : i.addonTotal,
+              freebie: item.freebie !== undefined ? item.freebie : i.freebie,
+              comboItems: item.comboItems ?? i.comboItems,
+            };
+          }),
         };
       }
       return { ...prev, restaurantId, restaurantName, items: [...prev.items, { ...item, quantity: 1 }] };

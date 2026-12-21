@@ -1,48 +1,54 @@
-import React, { useState, useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import {
-  StyleSheet,
-  View,
-  Text,
-  TouchableOpacity,
+  Animated,
   Dimensions,
   FlatList,
-  Animated,
   Image,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import LinearGradient from 'react-native-linear-gradient';
+import { ArrowRightIcon } from '../components/SvgIcons';
 import { theme } from '../theme/tokens';
 
-const { width, height } = Dimensions.get('window');
+const { width } = Dimensions.get('window');
 
-const IMG_1 = require('../assets/images/aa71d251acf4f6efe0c0e3aa741d755bb32c9b50.png');
-const IMG_2 = require('../assets/images/48496e52b63e1a92e49253e4ebadf21fc87cf96d.png');
+const LOGO_IMG = require('../../assets/images/logo.png');
+const IMG_1 = require('../../assets/images/ob1.png');
+const IMG_2 = require('../../assets/images/ob2.png');
 
 const SLIDES = [
   {
     id: '1',
     title: 'Delivery\neverywhere',
-    subtitle:
-      'We are always ready to deliver your items quickly and professionally',
-    image: IMG_2,
+    subtitle: 'Fresh meals from your favorite local kitchens, delivered fast to your doorstep.',
+    image: IMG_1,
     badges: ['rating', 'location'],
+    gradient: ['#FFF1F2', '#FFE4E6'],
   },
   {
     id: '2',
     title: 'Fast food\ndelivery',
-    subtitle:
-      'We are always ready to deliver your items quickly and professionally',
-    image: IMG_1,
+    subtitle: 'Real-time order tracking, verified riders, and instant checkout in seconds.',
+    image: IMG_2,
     badges: ['time', 'energy'],
+    gradient: ['#18181B', '#27272A'],
   },
 ];
 
 const StarBadge = ({ style }: any) => (
   <View style={[styles.badgePill, style]}>
-    <View style={[styles.badgeIcon, { backgroundColor: '#7BA4FF' }]} />
-    <View style={{ flexDirection: 'row', marginLeft: 6 }}>
-      {[1, 2, 3, 4, 5].map((i) => (
-        <Text key={i} style={{ color: '#FFC85C', fontSize: 14 }}>★</Text>
+    <View style={[styles.badgeIcon, { backgroundColor: theme.colors.brandPrimary }]}>
+      <Text style={{ color: '#FFF', fontSize: 13, fontWeight: '900' }}>★</Text>
+    </View>
+    <View style={{ flexDirection: 'row', marginLeft: 8 }}>
+      {[1, 2, 3, 4, 5].map(i => (
+        <Text key={i} style={{ color: theme.colors.brandPrimary, fontSize: 13 }}>
+          ★
+        </Text>
       ))}
     </View>
   </View>
@@ -50,28 +56,28 @@ const StarBadge = ({ style }: any) => (
 
 const LocationBadge = ({ style }: any) => (
   <View style={[styles.badgeCircleContainer, style]}>
-    <View style={[styles.badgeIcon, { backgroundColor: '#7BA4FF', width: 32, height: 32, borderRadius: 16 }]}>
-       <View style={styles.pinTeardrop}>
-         <View style={styles.pinHole} />
-       </View>
+    <View style={[styles.badgeIcon, { backgroundColor: theme.colors.dark, width: 34, height: 34, borderRadius: 17 }]}>
+      <View style={styles.pinTeardrop}>
+        <View style={styles.pinHole} />
+      </View>
     </View>
   </View>
 );
 
 const TimeBadge = ({ style }: any) => (
   <View style={[styles.badgePill, style]}>
-    <View style={[styles.badgeIcon, { backgroundColor: '#FF5C66' }]}>
+    <View style={[styles.badgeIcon, { backgroundColor: theme.colors.brandPrimary }]}>
       <View style={styles.clockHandMin} />
       <View style={styles.clockHandHour} />
     </View>
-    <Text style={{ marginLeft: 6, fontWeight: '800', color: '#111827', fontSize: 13 }}>15 min</Text>
+    <Text style={{ marginLeft: 8, fontWeight: '800', color: theme.colors.ink900, fontSize: 13 }}>15 min</Text>
   </View>
 );
 
 const EnergyBadge = ({ style }: any) => (
   <View style={[styles.badgeCircleContainer, style]}>
-    <View style={[styles.badgeIcon, { backgroundColor: '#FF5C66', width: 32, height: 32, borderRadius: 16 }]}>
-       <Text style={{ color: '#FFF', fontSize: 16 }}>⚡</Text>
+    <View style={[styles.badgeIcon, { backgroundColor: theme.colors.brandPrimary, width: 34, height: 34, borderRadius: 17 }]}>
+      <Text style={{ color: '#FFF', fontSize: 16 }}>⚡</Text>
     </View>
   </View>
 );
@@ -87,7 +93,7 @@ export function OnboardingScreen({ onComplete }: Props) {
   const slidesRef = useRef<FlatList>(null);
 
   const viewableItemsChanged = useRef(({ viewableItems }: any) => {
-    if (viewableItems?.length > 0) {
+    if (viewableItems?.length > 0 && viewableItems[0].index != null) {
       setCurrentIndex(viewableItems[0].index);
     }
   }).current;
@@ -96,6 +102,11 @@ export function OnboardingScreen({ onComplete }: Props) {
     viewAreaCoveragePercentThreshold: 50,
   }).current;
 
+  const finishOnboarding = async () => {
+    await AsyncStorage.setItem('@tp_onboarding_done', 'true');
+    onComplete();
+  };
+
   const scrollToNext = async () => {
     if (currentIndex < SLIDES.length - 1) {
       slidesRef.current?.scrollToIndex({
@@ -103,43 +114,45 @@ export function OnboardingScreen({ onComplete }: Props) {
         animated: true,
       });
     } else {
-      await AsyncStorage.setItem('@tp_onboarding_done', 'true');
-      onComplete();
+      await finishOnboarding();
     }
   };
 
-  const renderItem = ({ item }: any) => {
-    return (
-      <View style={styles.slide}>
-        <LinearGradient
-          colors={['#EAF3F8', '#F8E9C9']}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 0 }}
-          style={styles.imageContainer}
-        >
-          <Image
-            source={item.image}
-            style={styles.slideImage}
-            resizeMode="contain"
-          />
-          {/* Render Badges absolutely positioned */}
-          {item.badges?.includes('rating') && <StarBadge style={{ top: '15%', left: '8%' }} />}
-          {item.badges?.includes('location') && <LocationBadge style={{ top: '40%', right: '8%' }} />}
-          {item.badges?.includes('time') && <TimeBadge style={{ top: '25%', left: '8%' }} />}
-          {item.badges?.includes('energy') && <EnergyBadge style={{ top: '15%', right: '8%' }} />}
-        </LinearGradient>
+  const renderItem = ({ item }: any) => (
+    <View style={styles.slide}>
+      <LinearGradient
+        colors={item.gradient}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={styles.imageContainer}
+      >
+        <Image source={item.image} style={styles.slideImage} resizeMode="contain" />
+        {item.badges?.includes('rating') && <StarBadge style={{ top: '12%', left: '6%' }} />}
+        {item.badges?.includes('location') && <LocationBadge style={{ top: '40%', right: '6%' }} />}
+        {item.badges?.includes('time') && <TimeBadge style={{ top: '22%', left: '6%' }} />}
+        {item.badges?.includes('energy') && <EnergyBadge style={{ top: '14%', right: '6%' }} />}
+      </LinearGradient>
 
-        <Text style={styles.title}>{item.title}</Text>
+      <Text style={styles.title}>{item.title}</Text>
+      <Text style={styles.subtitle}>{item.subtitle}</Text>
+    </View>
+  );
 
-        <Text style={styles.subtitle}>
-          {item.subtitle}
-        </Text>
-      </View>
-    );
-  };
+  const isLastSlide = currentIndex === SLIDES.length - 1;
 
   return (
     <View style={styles.container}>
+      {/* Top Brand Bar */}
+      <View style={styles.topBar}>
+        <View style={styles.brandRow}>
+          <Image source={LOGO_IMG} style={styles.logo} resizeMode="contain" />
+          <Text style={styles.brandName}>TownPulse</Text>
+        </View>
+        <TouchableOpacity style={styles.skipBtn} onPress={finishOnboarding} activeOpacity={0.75}>
+          <Text style={styles.skipText}>Skip</Text>
+        </TouchableOpacity>
+      </View>
+
       <Animated.FlatList
         ref={slidesRef}
         data={SLIDES}
@@ -148,62 +161,50 @@ export function OnboardingScreen({ onComplete }: Props) {
         pagingEnabled
         bounces={false}
         showsHorizontalScrollIndicator={false}
-        keyExtractor={(item) => item.id}
+        keyExtractor={item => item.id}
         onViewableItemsChanged={viewableItemsChanged}
         viewabilityConfig={viewConfig}
         scrollEventThrottle={16}
-        onScroll={Animated.event(
-          [{ nativeEvent: { contentOffset: { x: scrollX } } }],
-          { useNativeDriver: false }
-        )}
+        onScroll={Animated.event([{ nativeEvent: { contentOffset: { x: scrollX } } }], {
+          useNativeDriver: false,
+        })}
       />
 
       <View style={styles.bottomBar}>
         <View style={styles.paginator}>
           {SLIDES.map((_, i) => {
-            const inputRange = [
-              (i - 1) * width,
-              i * width,
-              (i + 1) * width,
-            ];
-
+            const inputRange = [(i - 1) * width, i * width, (i + 1) * width];
             const dotWidth = scrollX.interpolate({
               inputRange,
-              outputRange: [8, 20, 8],
+              outputRange: [8, 24, 8],
               extrapolate: 'clamp',
             });
-
             const backgroundColor = scrollX.interpolate({
               inputRange,
-              outputRange: [
-                '#D1D5DB',
-                '#F5B400',
-                '#D1D5DB',
-              ],
+              outputRange: ['#D4D4D8', theme.colors.brandPrimary, '#D4D4D8'],
               extrapolate: 'clamp',
             });
 
             return (
               <Animated.View
                 key={i}
-                style={[
-                  styles.dot,
-                  {
-                    width: dotWidth,
-                    backgroundColor,
-                  },
-                ]}
+                style={[styles.dot, { width: dotWidth, backgroundColor }]}
               />
             );
           })}
         </View>
 
         <TouchableOpacity
-          style={styles.nextButton}
-          activeOpacity={0.85}
+          style={[styles.nextButton, isLastSlide && styles.getStartedButton]}
+          activeOpacity={0.88}
           onPress={scrollToNext}
         >
-          <Text style={styles.nextButtonText}>→</Text>
+          <View style={styles.nextBtnContent}>
+            <Text style={styles.nextButtonText}>
+              {isLastSlide ? 'Get Started' : 'Next'}
+            </Text>
+            {!isLastSlide && <ArrowRightIcon size={16} color="#FFFFFF" />}
+          </View>
         </TouchableOpacity>
       </View>
     </View>
@@ -213,115 +214,149 @@ export function OnboardingScreen({ onComplete }: Props) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#F7F8FA',
+    backgroundColor: theme.colors.brandCanvasDark,
   },
-
-  slide: {
-    width,
-    paddingHorizontal: 24,
-    paddingTop: 15,
-  },
-  imageContainer: {
-    width: width - 20,
-    height: 400,
-    borderRadius: 40,
-    overflow: 'hidden',
-    alignSelf: 'center',
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 4,
-  },
-
-  slideImage: {
-    width: '115%',
-    height: '105%',
-  },
-  title: {
-    fontSize: 28,
-    fontWeight: '900',
-    color: '#111827',
-    lineHeight: 34,
-    marginBottom: 16,
-  },
-
-  subtitle: {
-    width: '88%',
-    fontSize: 16,
-    lineHeight: 28,
-    color: '#6B7280',
-  },
-
-  bottomBar: {
-    position: 'absolute',
-    left: 24,
-    right: 24,
-    bottom: 45,
+  topBar: {
+    paddingTop: 48,
+    paddingHorizontal: 20,
+    paddingBottom: 8,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
   },
-
+  brandRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  logo: {
+    width: 38,
+    height: 38,
+  },
+  brandName: {
+    fontSize: 18,
+    fontWeight: '900',
+    color: theme.colors.ink900,
+  },
+  skipBtn: {
+    backgroundColor: theme.colors.brandPrimarySoft,
+    borderWidth: 1,
+    borderColor: theme.colors.brandRedBorder,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 999,
+  },
+  skipText: {
+    color: theme.colors.brandPrimary,
+    fontSize: 12,
+    fontWeight: '800',
+  },
+  slide: {
+    width,
+    paddingHorizontal: 20,
+    paddingTop: 10,
+  },
+  imageContainer: {
+    width: width - 40,
+    height: 360,
+    borderRadius: 28,
+    overflow: 'hidden',
+    alignSelf: 'center',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 24,
+    borderWidth: 1,
+    borderColor: theme.colors.lineLight,
+  },
+  slideImage: {
+    width: '105%',
+    height: '95%',
+  },
+  title: {
+    fontSize: 30,
+    fontWeight: '900',
+    color: theme.colors.ink900,
+    lineHeight: 36,
+    marginBottom: 10,
+  },
+  subtitle: {
+    fontSize: 15,
+    lineHeight: 23,
+    color: theme.colors.ink500,
+    fontWeight: '500',
+  },
+  bottomBar: {
+    position: 'absolute',
+    left: 20,
+    right: 20,
+    bottom: 36,
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
   paginator: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 6,
   },
-
   dot: {
-    height: 6,
-    borderRadius: 100,
-    marginRight: 8,
+    height: 8,
+    borderRadius: 4,
   },
-
   nextButton: {
-    width: 58,
-    height: 58,
-    borderRadius: 29,
-    backgroundColor: '#F5A623',
+    backgroundColor: theme.colors.dark,
+    paddingHorizontal: 22,
+    height: 50,
+    borderRadius: 999,
     justifyContent: 'center',
     alignItems: 'center',
-    elevation: 6,
+    elevation: 4,
     shadowColor: '#000',
-    shadowOpacity: 0.12,
-    shadowRadius: 10,
-    shadowOffset: {
-      width: 0,
-      height: 4,
-    },
+    shadowOpacity: 0.16,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
   },
-
+  getStartedButton: {
+    backgroundColor: theme.colors.brandPrimary,
+    paddingHorizontal: 26,
+    shadowColor: theme.colors.brandPrimary,
+    shadowOpacity: 0.3,
+  },
+  nextBtnContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
   nextButtonText: {
     color: '#FFFFFF',
-    fontSize: 28,
-    fontWeight: '700',
-    textAlign: 'center',
-    textAlignVertical: 'center',
-    includeFontPadding: false,
-    marginTop: -4,
+    fontSize: 15,
+    fontWeight: '800',
   },
   badgePill: {
     position: 'absolute',
+    backgroundColor: '#FFFFFF',
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#FFF',
-    padding: 6,
-    paddingRight: 12,
-    borderRadius: 30,
-    elevation: 4,
+    paddingVertical: 7,
+    paddingHorizontal: 12,
+    borderRadius: 24,
     shadowColor: '#000',
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
     shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.1,
+    shadowRadius: 10,
+    elevation: 5,
   },
   badgeCircleContainer: {
     position: 'absolute',
-    backgroundColor: '#FFF',
+    backgroundColor: '#FFFFFF',
     padding: 6,
-    borderRadius: 30,
-    elevation: 4,
+    borderRadius: 24,
     shadowColor: '#000',
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
     shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.1,
+    shadowRadius: 10,
+    elevation: 5,
   },
   badgeIcon: {
     width: 24,
@@ -333,37 +368,31 @@ const styles = StyleSheet.create({
   pinTeardrop: {
     width: 14,
     height: 14,
+    borderRadius: 7,
     backgroundColor: '#FFF',
-    borderTopLeftRadius: 7,
-    borderTopRightRadius: 7,
-    borderBottomLeftRadius: 7,
-    borderBottomRightRadius: 0,
-    transform: [{ rotate: '45deg' }],
     justifyContent: 'center',
     alignItems: 'center',
   },
   pinHole: {
-    width: 6,
-    height: 6,
-    backgroundColor: '#7BA4FF',
-    borderRadius: 3,
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+    backgroundColor: theme.colors.brandPrimary,
   },
   clockHandMin: {
     position: 'absolute',
     width: 2,
-    height: 8,
+    height: 7,
     backgroundColor: '#FFF',
-    top: 5,
-    left: 11,
+    top: 4,
     borderRadius: 1,
   },
   clockHandHour: {
     position: 'absolute',
-    width: 6,
+    width: 5,
     height: 2,
     backgroundColor: '#FFF',
-    top: 11,
-    left: 11,
+    right: 5,
     borderRadius: 1,
   },
 });

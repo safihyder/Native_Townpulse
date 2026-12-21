@@ -416,3 +416,18 @@ export function StoreIcon({ size = 24, color = '#1C2434', strokeWidth = 2 }: Ico
     </Svg>
   );
 }
+
+// ── Chevron Left Icon ────────────────────────────────────────────────────────
+export function ChevronLeftIcon({ size = 20, color = '#18181B', strokeWidth = 2.4 }: IconProps) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M15 18l-6-6 6-6"
+        stroke={color}
+        strokeWidth={strokeWidth}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}

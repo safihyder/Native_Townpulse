@@ -63,7 +63,8 @@ type SyncTownPulseUserArgs = {
   providerIds: string[];
 };
 
-async function postJson<TResponse>(
+async function requestJson<TResponse>(
+  method: 'POST' | 'DELETE',
   path: string,
   idToken: string,
   body?: Record<string, unknown>,
@@ -74,7 +75,7 @@ async function postJson<TResponse>(
 
   try {
     const response = await fetch(`${appConfig.apiBaseUrl}${path}`, {
-      method: 'POST',
+      method,
       headers: {
         Authorization: `Bearer ${idToken}`,
         'Content-Type': 'application/json',
@@ -102,6 +103,14 @@ async function postJson<TResponse>(
   } finally {
     clearTimeout(timeoutId);
   }
+}
+
+async function postJson<TResponse>(
+  path: string,
+  idToken: string,
+  body?: Record<string, unknown>,
+): Promise<TResponse> {
+  return requestJson<TResponse>('POST', path, idToken, body);
 }
 
 function normalizeSession(args: {
@@ -208,5 +217,15 @@ export async function updateTownPulseUserEmail({
     email: email.trim(),
     phone: phone || '',
   });
+}
+
+export async function deactivateTownPulseAccount(
+  idToken: string,
+): Promise<{ success?: boolean; message?: string }> {
+  return requestJson<{ success?: boolean; message?: string }>(
+    'DELETE',
+    '/api/auth/deactivate-account',
+    idToken,
+  );
 }
 
