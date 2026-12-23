@@ -1,6 +1,7 @@
 import { DeviceEventEmitter, Platform, PermissionsAndroid } from 'react-native';
 import messaging from '@react-native-firebase/messaging';
 import notifee, { AndroidImportance, AndroidCategory, AndroidStyle } from '@notifee/react-native';
+import { appConfig } from '../config/appConfig';
 
 /**
  * Requests notification permission from the user.
@@ -34,6 +35,10 @@ export async function requestNotificationPermission(): Promise<boolean> {
 
     if (isAuthorized) {
       console.log('Notification permission granted');
+      if (Platform.OS === 'ios' && !messaging().isDeviceRegisteredForRemoteMessages) {
+        await messaging().registerDeviceForRemoteMessages();
+        console.log('[FCM] Registered device for iOS remote messages');
+      }
     }
 
     return isAuthorized;
@@ -52,6 +57,8 @@ export const CUSTOM_ORDER_SOUND = 'townpulse_order';
  * Safe to call multiple times — Android ignores duplicate channel creation.
  */
 export async function setupNotificationChannels(): Promise<void> {
+  if (Platform.OS !== 'android') return;
+
   try {
     // Clean up legacy channels whose sound was locked to 'default' on Android 8+
     await notifee.deleteChannel('townpulse_orders_bg').catch(() => {});
@@ -157,11 +164,49 @@ export function setupForegroundNotificationHandler() {
  */
 export async function getFcmToken(): Promise<string | null> {
   try {
+    if (Platform.OS === 'ios') {
+      if (!messaging().isDeviceRegisteredForRemoteMessages) {
+        await messaging().registerDeviceForRemoteMessages();
+      }
+      const apnsToken = await messaging().getAPNSToken();
+      console.log('[FCM] iOS APNs token:', apnsToken ? 'present' : 'missing');
+    }
+
     const token = await messaging().getToken();
-    console.log('FCM Token:', token);
+    console.log('[FCM] Token:', token);
     return token;
   } catch (error) {
-    console.error('Failed to get FCM token:', error);
+    console.error('[FCM] Failed to get FCM token:', error);
     return null;
   }
+}
+
+export async function uploadFcmToken(idToken: string, fcmToken: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${appConfig.apiBaseUrl}/api/auth/fcm-token`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify({ token: fcmToken }),
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => '');
+      console.warn(`[FCM] Backend token upload failed (${res.status}):`, body);
+      return false;
+    }
+    console.log('[FCM] Token uploaded to backend');
+    return true;
+  } catch (error) {
+    console.warn('[FCM] Backend token upload error:', error);
+    return false;
+  }
+}
+
+export async function syncFcmToken(idToken: string): Promise<string | null> {
+  const token = await getFcmToken();
+  if (!token) return null;
+  await uploadFcmToken(idToken, token);
+  return token;
 }

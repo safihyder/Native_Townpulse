@@ -25,6 +25,8 @@ import {
   requestNotificationPermission,
   setupForegroundNotificationHandler,
   setupNotificationChannels,
+  syncFcmToken,
+  uploadFcmToken,
 } from './src/services/notificationService';
 import {
   syncTownPulseUser,
@@ -186,25 +188,7 @@ function App(): React.JSX.Element {
             setIsAuthReady(true);
           }
 
-          try {
-            const fcmToken = await messaging().getToken();
-            if (fcmToken) {
-              await fetch(
-                `${(
-                  await import('./src/config/appConfig')
-                ).appConfig.apiBaseUrl
-                }/api/auth/fcm-token`,
-                {
-                  method: 'POST',
-                  headers: {
-                    'Content-Type': 'application/json',
-                    Authorization: `Bearer ${idToken}`,
-                  },
-                  body: JSON.stringify({ token: fcmToken }),
-                },
-              );
-            }
-          } catch { }
+          syncFcmToken(idToken).catch(() => {});
         } else {
           if (isMounted) {
             setInitialScreen(
@@ -263,6 +247,19 @@ function App(): React.JSX.Element {
     return () => unsubscribe();
   }, []);
 
+  // Keep backend FCM token up to date when APNs/FCM rotates or delivers it late
+  useEffect(() => {
+    const idToken = dashboardSession?.idToken;
+    if (!idToken) return;
+
+    const unsubscribe = messaging().onTokenRefresh(newToken => {
+      console.log('[FCM] Token refreshed:', newToken);
+      uploadFcmToken(idToken, newToken).catch(() => {});
+    });
+
+    return () => unsubscribe();
+  }, [dashboardSession?.idToken]);
+
   const clearTransientState = () => {
     setErrorMessage(null);
     setOtpCode('');
@@ -292,22 +289,7 @@ function App(): React.JSX.Element {
       startTransition(() => setScreen('dashboard'));
 
       // Fire FCM token sync asynchronously in the background
-      messaging()
-        .getToken()
-        .then(async fcmToken => {
-          if (fcmToken) {
-            const cfg = (await import('./src/config/appConfig')).appConfig;
-            await fetch(`${cfg.apiBaseUrl}/api/auth/fcm-token`, {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${idToken}`,
-              },
-              body: JSON.stringify({ token: fcmToken }),
-            }).catch(() => { });
-          }
-        })
-        .catch(() => { });
+      syncFcmToken(idToken).catch(() => {});
     } catch (error: any) {
       console.error('[openDashboard Error]', error?.message, error?.stack);
       const msg = error?.message || '';

@@ -48,7 +48,7 @@ import {
   requestLocationPermission,
   watchCurrentPosition,
 } from '../../services/locationService';
-import { getFcmToken } from '../../services/notificationService';
+import { syncFcmToken } from '../../services/notificationService';
 import {
   startDeliveryLocationService,
   stopDeliveryLocationService,
@@ -386,15 +386,7 @@ export function DeliveryHomeTab({
   }, [idToken, mode, activeOrder, setActiveOrder, setMode, showToast, onNewDispatchArrived]);
 
   useEffect(() => {
-    getFcmToken().then(token => {
-      if (token) {
-        fetch(`${appConfig.apiBaseUrl}/api/auth/fcm-token`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
-          body: JSON.stringify({ token }),
-        }).catch(() => { });
-      }
-    });
+    syncFcmToken(idToken).catch(() => {});
 
     fetchFeed();
     const interval = setInterval(fetchFeed, 15000);
