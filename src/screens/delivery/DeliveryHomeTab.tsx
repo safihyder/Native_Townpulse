@@ -225,6 +225,13 @@ export function DeliveryHomeTab({
       return;
     }
 
+    if (Platform.OS === 'ios') {
+      Geolocation.setRNConfiguration({
+        skipPermissionRequests: false,
+        authorizationLevel: 'always',
+      });
+    }
+
     const watchId = watchCurrentPosition(
       coords => {
         const heading = coords.heading ?? 0;
@@ -476,7 +483,7 @@ export function DeliveryHomeTab({
   // ─── Go Online with Permission Gate ──────────────────────────────────────────
   const toggleOnline = async () => {
     if (mode === 'OFFLINE') {
-      const permGranted = await requestLocationPermission();
+      const permGranted = await requestLocationPermission('always');
       if (!permGranted) {
         showToast({
           type: 'warning',

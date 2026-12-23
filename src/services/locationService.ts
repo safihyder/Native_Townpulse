@@ -15,7 +15,9 @@ export type LocationResult = {
  * Request location permission on Android.
  * Returns true if granted.
  */
-export async function requestLocationPermission(): Promise<boolean> {
+export async function requestLocationPermission(
+  authorizationLevel: 'whenInUse' | 'always' = 'whenInUse',
+): Promise<boolean> {
   if (Platform.OS === 'android') {
     try {
       const granted = await PermissionsAndroid.requestMultiple([
@@ -31,8 +33,18 @@ export async function requestLocationPermission(): Promise<boolean> {
       return false;
     }
   }
-  // iOS handles this via Info.plist
-  return true;
+
+  Geolocation.setRNConfiguration({
+    skipPermissionRequests: false,
+    authorizationLevel,
+  });
+
+  return new Promise(resolve => {
+    Geolocation.requestAuthorization(
+      () => resolve(true),
+      () => resolve(false),
+    );
+  });
 }
 
 /**
